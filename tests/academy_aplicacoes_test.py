@@ -21,15 +21,17 @@ class AcademyAplicacoesTest(unittest.TestCase):
         self.assertEqual(temas[-1], 'Aplicações')
         self.assertEqual(len(set(temas)), 5)
 
-    def test_nao_publica_os_videos_com_dado_de_cliente(self):
+    def test_videos_ficticios_autorizados_entram(self):
         text = INDEX.read_text(encoding='utf-8')
-        for blocked in (
+        self.assertIn('1L-fZWv37k3_BlsTOK526obR3cPFVjsunOa-eQ2LLBiQ', text)
+        self.assertIn('Cotação Term — Corebridge', text)
+        for vid in (
             '1MUfpXof1QkKhDivYOdu8mnOtvFnTZUFY',
             '1fphQ4sz7xsHOXJArvhUUUa9IJ94OIUN8',
-            'aplicacao-fg.mp4',
-            'apolices-fg.mp4',
+            '1aGBOqat7upHTASqDHQZswNKg64k13L4cZPianJVsoeY',
         ):
-            self.assertNotIn(blocked, text)
+            self.assertIn(vid, text)
+        self.assertIn('media/app-formularios-fg.mp4', text)
 
 
 if __name__ == '__main__':
