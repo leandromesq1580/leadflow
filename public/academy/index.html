@@ -307,6 +307,7 @@ const AULAS = [
   {id:"media/cot-wl-foresters.mp4", tipo:'Cotação', tema:"Whole Life", n:"Cotação Whole Life — Foresters", d:"Como cotar Whole Life na Foresters, passo a passo.", mats:[["doc", "Guia de estudo da Foresters", "docs/foresters-guia.html"]]},
   {id:"media/cot-fex-todas.mp4", tipo:'Cotação', tema:"FEX", n:"Cotação FEX — comparando todas as seguradoras", d:"Visão comparativa das cotações de FEX entre as seguradoras.", mats:[]},
   {id:"media/cot-fex-americo.mp4", tipo:'Cotação', tema:"FEX", n:"Cotação FEX — Americo", d:"Como cotar FEX na Americo, passo a passo.", mats:[]},
+  {id:"media/app-formularios-fg.mp4", tipo:'Cotação', tema:"Aplicações", n:"Como acessar e baixar formulários F&G", d:"Como achar e baixar os formulários da F&G.", mats:[]},
 ];
 
 const MODS = [
@@ -441,8 +442,8 @@ addRow('row-aulas','Aulas','Treinamentos gravados — a mais recente primeiro',
 // Cotações por produto
 const COT = AULAS.filter(a=>a.tipo==='Cotação');
 const COT_INTRO = {'Whole Life':[{id:'docs/whole-life-produto.html',t:'doc',n:'Whole Life: o produto',d:'Leia antes dos vídeos: o que é o Whole Life, dividendo, Paid-Up Additions, empréstimo, para quem serve, como apresentar e as objeções.'}], 'FEX':[{id:'docs/fex-produto.html',t:'doc',n:'Final Expense: o produto',d:'Leia antes dos vídeos: as quatro estruturas de benefício, como a subscrição decide, para quem serve, quanto capital vender, objeções e persistência.'}], 'Term':[{id:'docs/term-produto.html',t:'doc',n:'Term: o produto',d:'Leia antes dos vídeos: o que é o Term, Term ou permanente, para quem serve, como dimensionar capital e prazo, fechamento, objeções e conversão.'}], 'IUL':[{id:'docs/iul-produto.html',t:'doc',n:'IUL: o produto',d:'Leia antes dos vídeos: como funciona o crédito indexado, o que o IUL não é, empréstimos, o que quebra uma apólice, para quem serve, objeções e AG 49-B.'}]};
-addRow('row-cot','Vídeos de cotação','Como cotar cada produto em cada seguradora',
-  [...new Set(COT.map(a=>a.tema))].map((t,i)=>({k:'c'+i,icon:t==='IUL'?'chart':t==='Term'?'calc':ICON_TEMA[t],n:'Cotação '+t,d:'Vídeos de cotação de '+t+' por seguradora.',tema:t,
+addRow('row-cot','Cotações e aplicações','Como cotar cada produto e como fazer a aplicação',
+  [...new Set(COT.map(a=>a.tema))].map((t,i)=>({k:'c'+i,icon:t==='Aplicações'?'doc':t==='IUL'?'chart':t==='Term'?'calc':ICON_TEMA[t],n:t==='Aplicações'?'Aplicações':'Cotação '+t,d:t==='Aplicações'?'Como fazer a aplicação e baixar os formulários.':'Vídeos de cotação de '+t+' por seguradora.',tema:t,
     lessons:[...(COT_INTRO[t]||[]), ...COT.filter(a=>a.tema===t).map(a=>({id:a.id,t:'video',n:a.n.replace('Cotação '+t+' — ','').replace('comparando todas as seguradoras','Todas as seguradoras (comparativo)'),d:a.d,mats:(a.mats||[]).map(matObj)}))]})));
 // Materiais
 const MICON = {produtos:'box',scripts:'chat',seguradoras:'bank',forms:'doc'};
