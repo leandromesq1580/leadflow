@@ -432,11 +432,10 @@ const ROWS = [];
 function addRow(id, title, sub, mods, wide){ ROWS.push({id,title,sub,keys:mods.map(m=>{MODULES.push(m);return m.k}),wide}); }
 
 // Comece por aqui
-addRow('row-start','Comece por aqui','Onboarding, plano de carreira, CRM Lead4Pro e guia das seguradoras para quem está chegando',[
+addRow('row-start','Comece por aqui','Onboarding, plano de carreira e CRM Lead4Pro para quem está chegando',[
   {k:'onb',icon:'rocket',n:'Onboarding do agente',d:'Contratação com as seguradoras pela Levinson, do cadastro ao portal do agente.',lessons:ONB.map(x=>({...x})),extra:'onb'},
   {k:'carreira',icon:'chart',n:'Plano de Carreira',d:'Comissão real de 60% a 95%, os 5 níveis, como subir e manter, trilha de liderança e o plano de 3 meses.',lessons:[{id:'docs/apresentacao-carreira.html',t:'doc',n:'Apresentação: carreira na WDT Agency (slides)',d:'A mesma carreira em 15 slides ilustrados: mercado, estrutura, portfólio, comissão, níveis, liderança e o plano de 3 meses.'},{id:'docs/plano-carreira.html',t:'doc',n:'Plano de Carreira WDT Agency',d:'Comissão, níveis, liderança e o funil reverso até US$ 10 mil por mês.'}]},
   ...MODS.filter(m=>m.k==='crm').map(m=>({k:'mcrm',icon:'gear',n:'CRM Lead4Pro',d:m.d,lessons:modItems(m)})),
-  ...MODS.filter(m=>m.k==='seguias').map(m=>({k:'mseguias',icon:'bank',n:'Guia das Seguradoras',d:m.d,lessons:modItems(m)})),
 ]);
 // Aulas (treinamentos)
 const TREINOS = AULAS.filter(a=>!a.tipo);
@@ -450,10 +449,10 @@ addRow('row-cot','Cotações e aplicações','Como cotar cada produto e como faz
   [...new Set(COT.map(a=>a.tema))].map((t,i)=>({k:'c'+i,icon:t==='Aplicações'?'doc':t==='IUL'?'chart':t==='Term'?'calc':ICON_TEMA[t],n:t==='Aplicações'?'Aplicações':'Cotação '+t,d:t==='Aplicações'?'Como fazer a aplicação.':'Vídeos de cotação de '+t+' por seguradora.',tema:t,
     lessons:[...(COT_INTRO[t]||[]), ...COT.filter(a=>a.tema===t).map(a=>({id:a.id,t:'video',n:a.n.replace('Cotação '+t+' — ','').replace('comparando todas as seguradoras','Todas as seguradoras (comparativo)'),d:a.d,mats:(a.mats||[]).map(matObj)}))]})));
 // Materiais
-const MICON = {produtos:'box',scripts:'chat',seguradoras:'bank',forms:'doc'};
+const MICON = {seguias:'bank',produtos:'box',scripts:'chat',seguradoras:'bank',forms:'doc'};
 const MAT_VIDEOS = AULAS.filter(a=>a.tipo==='Material');
 addRow('row-mat','Materiais de apoio','Produtos, scripts, guias das seguradoras e formulários',
-  [...MODS.filter(m=>!['crm','seguias','seguradoras'].includes(m.k)).map(m=>({k:'m'+m.k,icon:MICON[m.k]||'book',n:m.n,d:m.d,lessons:modItems(m)})),
+  [...MODS.filter(m=>!['crm','seguradoras'].includes(m.k)).map(m=>({k:'m'+m.k,icon:MICON[m.k]||'book',n:m.n,d:m.d,lessons:modItems(m)})),
    ...MAT_VIDEOS.map((a,i)=>({k:'mv'+i,icon:ICON_TEMA[a.tema]||'play',n:a.n,d:a.d,lessons:[{id:a.id,t:'video',n:a.n,d:a.d}]}))]);
 // Seguradoras
 addRow('row-seg','Seguradoras','Guia, vídeos de cotação e formulários de cada seguradora',
