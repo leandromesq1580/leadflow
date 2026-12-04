@@ -433,8 +433,9 @@ const ROWS = [];
 function addRow(id, title, sub, mods, wide){ ROWS.push({id,title,sub,keys:mods.map(m=>{MODULES.push(m);return m.k}),wide}); }
 
 // Comece por aqui
-addRow('row-start','Comece por aqui','Onboarding, plano de carreira e CRM Lead4Pro para quem está chegando',[
-  {k:'onb',icon:'rocket',n:'Onboarding do agente',d:'Contratação com as seguradoras pela Levinson, do cadastro ao portal do agente.',lessons:ONB.map(x=>({...x})),extra:'onb'},
+addRow('row-start','Comece por aqui','Boas-vindas, onboarding, plano de carreira e CRM Lead4Pro para quem está chegando',[
+  {k:'boasvindas',icon:'play',n:'Boas Vindas',d:'Vídeo inicial: boas-vindas à WDT Agency e os primeiros passos.',lessons:ONB.filter(x=>x.id==='media/onb-boas-vindas.mp4')},
+  {k:'onb',icon:'rocket',n:'Boas Vindas e Onboarding do agente',d:'Contratação com as seguradoras pela Levinson, do cadastro ao portal do agente.',lessons:ONB.filter(x=>x.id!=='media/onb-boas-vindas.mp4'),extra:'onb'},
   {k:'carreira',icon:'chart',n:'Plano de Carreira',d:'Comissão real de 60% a 95%, os 5 níveis, como subir e manter, trilha de liderança e o plano de 3 meses.',lessons:[{id:'docs/apresentacao-carreira.html',t:'doc',n:'Apresentação: carreira na WDT Agency (slides)',d:'A mesma carreira em 15 slides ilustrados: mercado, estrutura, portfólio, comissão, níveis, liderança e o plano de 3 meses.'},{id:'docs/plano-carreira.html',t:'doc',n:'Plano de Carreira WDT Agency',d:'Comissão, níveis, liderança e o funil reverso até US$ 10 mil por mês.'}]},
   ...MODS.filter(m=>m.k==='crm').map(m=>({k:'mcrm',icon:'gear',n:'CRM Lead4Pro',d:m.d,lessons:modItems(m)})),
 ]);
