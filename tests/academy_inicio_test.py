@@ -20,10 +20,19 @@ class AcademyInicioTest(unittest.TestCase):
 
     def test_video_do_inicio_e_outro(self):
         bloco = self.bloco()
-        self.assertIn(VID, bloco)
+        self.assertIn('media/boas-vindas.mp4', bloco)
         onb = INDEX[INDEX.index('const ONB = ['):INDEX.index('];', INDEX.index('const ONB = ['))]
-        self.assertNotIn(VID, onb)
+        self.assertNotIn('media/boas-vindas.mp4', onb)
         self.assertIn('media/onb-boas-vindas.mp4', onb)
+
+    def test_video_do_inicio_toca_dentro_do_portal(self):
+        # sem link externo: o arquivo vai junto com a Academy e toca no <video> da página
+        self.assertNotIn(VID, INDEX)
+        self.assertNotIn('docs.google.com/videos', self.bloco())
+        media = pathlib.Path(__file__).resolve().parents[1] / 'public' / 'academy' / 'media'
+        self.assertGreater((media / 'boas-vindas.mp4').stat().st_size, 1_000_000)
+        self.assertTrue((media / 'boas-vindas.jpg').exists())
+        self.assertNotEqual((media / 'boas-vindas.mp4').read_bytes()[:4096], (media / 'onb-boas-vindas.mp4').read_bytes()[:4096])
 
 
 if __name__ == '__main__':
