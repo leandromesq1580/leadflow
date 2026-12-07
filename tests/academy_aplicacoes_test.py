@@ -26,8 +26,8 @@ class AcademyAplicacoesTest(unittest.TestCase):
         self.assertIn('1L-fZWv37k3_BlsTOK526obR3cPFVjsunOa-eQ2LLBiQ', text)
         self.assertIn('Cotação Term — Corebridge', text)
         for vid in (
-            '1MUfpXof1QkKhDivYOdu8mnOtvFnTZUFY',
-            '1fphQ4sz7xsHOXJArvhUUUa9IJ94OIUN8',
+            '17pvfqU7SJ24D5ruT_jjlw4XI7BQsPI2z',
+            'media/fg-portal-cliente.mp4',
             '1aGBOqat7upHTASqDHQZswNKg64k13L4cZPianJVsoeY',
         ):
             self.assertIn(vid, text)
