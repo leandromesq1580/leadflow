@@ -1,4 +1,4 @@
-"""Início fica antes do módulo 01 e não usa a palavra Módulo."""
+"""Boas Vindas é a primeira caixa e vira módulo 01. O vídeo do Onboarding continua no módulo seguinte."""
 import pathlib
 import unittest
 
@@ -11,12 +11,11 @@ class AcademyInicioTest(unittest.TestCase):
         start = INDEX.index("addRow('row-start'")
         return INDEX[start:INDEX.index('// Aulas', start)]
 
-    def test_caixa_inicio_antes_do_modulo_1(self):
+    def test_caixa_inicio_e_a_primeira(self):
         bloco = self.bloco()
         self.assertLess(bloco.index("k:'inicio'"), bloco.index("k:'onb'"))
-        self.assertLess(bloco.index("lbl:'Início'"), bloco.index("lbl:'Módulo 01'"))
-        self.assertIn("lbl:'Módulo 02'", bloco)
-        self.assertIn("lbl:'Módulo 03'", bloco)
+        self.assertLess(bloco.index("k:'onb'"), bloco.index("k:'carreira'"))
+        self.assertNotIn("lbl:", bloco)
         self.assertNotIn("k:'boasvindas'", bloco)
 
     def test_video_do_inicio_e_outro(self):
