@@ -254,7 +254,8 @@ footer .in{max-width:1400px;margin:0 auto;padding:22px 4vw;display:flex;justify-
 <footer><div class="in"><div><b style="color:#fff">WDT</b> <span style="color:var(--gold);letter-spacing:3px;font-size:11px">AGENCY</span> · Academy</div><div>Uso interno · Treinamento de agentes</div></div></footer>
 
 <script>
-const F = id => (id.startsWith('docs/')||id.startsWith('media/')) ? id : 'https://drive.google.com/file/d/'+id+'/view';
+const isHttp = id => /^https?:\/\//.test(id);
+const F = id => (isHttp(id)||id.startsWith('docs/')||id.startsWith('media/')) ? id : 'https://drive.google.com/file/d/'+id+'/view';
 const D = id => 'https://drive.google.com/drive/folders/'+id;
 
 /* ---------- Conteúdo (das pastas do Drive) ---------- */
@@ -433,7 +434,8 @@ const ROWS = [];
 function addRow(id, title, sub, mods, wide){ ROWS.push({id,title,sub,keys:mods.map(m=>{MODULES.push(m);return m.k}),wide}); }
 
 // Comece por aqui
-addRow('row-start','Comece por aqui','Onboarding, plano de carreira e CRM Lead4Pro para quem está chegando',[
+addRow('row-start','Comece por aqui','Boas-vindas, onboarding, plano de carreira e CRM Lead4Pro para quem está chegando',[
+  {k:'inicio',icon:'play',n:'Boas Vindas',d:'Vídeo de boas-vindas à WDT Agency. Não é o vídeo de primeiros passos do Onboarding.',lessons:[{id:'https://docs.google.com/videos/d/1JYhvpSwmgzbsW0iHnwl2PFe6RZ5JiPzp4EylSAAGg80/edit',t:'video',n:'Boas Vindas',d:'Gravação de boas-vindas.'}]},
   {k:'onb',icon:'rocket',n:'Onboarding do agente',d:'Contratação com as seguradoras pela Levinson, do cadastro ao portal do agente.',lessons:ONB.map(x=>({...x})),extra:'onb'},
   {k:'carreira',icon:'chart',n:'Plano de Carreira',d:'Comissão real de 60% a 95%, os 5 níveis, como subir e manter, trilha de liderança e o plano de 3 meses.',lessons:[{id:'docs/apresentacao-carreira.html',t:'doc',n:'Apresentação: carreira na WDT Agency (slides)',d:'A mesma carreira em 15 slides ilustrados: mercado, estrutura, portfólio, comissão, níveis, liderança e o plano de 3 meses.'},{id:'docs/plano-carreira.html',t:'doc',n:'Plano de Carreira WDT Agency',d:'Comissão, níveis, liderança e o funil reverso até US$ 10 mil por mês.'}]},
   ...MODS.filter(m=>m.k==='crm').map(m=>({k:'mcrm',icon:'gear',n:'CRM Lead4Pro',d:m.d,lessons:modItems(m)})),
@@ -474,7 +476,7 @@ function toggle(id){ done[id] = !done[id]; if(!done[id]) delete done[id]; save()
 /* ================== home ================== */
 function posterHTML(m, i){
   const p = pctL(m.lessons);
-  const lbl = m.num ? 'AULA '+String(m.num).padStart(2,'0') : (m.tema && !m.land ? m.tema.toUpperCase() : 'MÓDULO '+String(i+1).padStart(2,'0'));
+  const lbl = m.lbl || (m.num ? 'AULA '+String(m.num).padStart(2,'0') : (m.tema && !m.land ? m.tema.toUpperCase() : 'MÓDULO '+String(i+1).padStart(2,'0')));
   const badge = p===100 ? '<span class="badge ok">✓ Concluído</span>' : `<span class="badge">${m.lessons.length} ${m.lessons.length===1?'item':'itens'}</span>`;
   return `<div class="poster${m.land?' land':''}" onclick="openModule('${m.k}')">
     <div class="art">${art(m.icon, (m.k.charCodeAt(0)+m.k.length+i))}</div><div class="shade"></div>${badge}
@@ -507,6 +509,7 @@ let curMod=null, curIdx=0;
 function openModule(k, idx){ location.hash = 'm-'+k+'-'+(idx||0); }
 function playerHTML(l){
   if(l.id.startsWith('media/')) return `<video controls playsinline preload="metadata" poster="${l.poster||l.id.replace(/\.mp4$/,'.jpg')}" src="${l.id}" style="position:absolute;inset:0;width:100%;height:100%;background:#000"></video>`;
+  if(isHttp(l.id)) return `<a class="cover" href="${l.id}" target="_blank" rel="noopener"><div class="pl">▶</div><b>${l.n}</b><small>Assistir no Google</small></a>`;
   if(isLocalPdf(l.id)) return `<a class="cover" href="${l.id}" target="_blank" rel="noopener"><div class="pl">⤢</div><b>${l.n}</b><small>Abrir o PDF original da seguradora (inglês)</small></a>`;
   if(isDoc(l.id)) return `<iframe class="docframe" data-doc="${l.id}" title="${l.n}" style="background:#fff"></iframe>`;
   if(EMBED) return `<iframe src="${prev(l.id)}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
