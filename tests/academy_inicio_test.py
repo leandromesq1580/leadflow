@@ -34,6 +34,16 @@ class AcademyInicioTest(unittest.TestCase):
         self.assertTrue((media / 'boas-vindas.jpg').exists())
         self.assertNotEqual((media / 'boas-vindas.mp4').read_bytes()[:4096], (media / 'onb-boas-vindas.mp4').read_bytes()[:4096])
 
+    def test_mensagem_abaixo_do_video_assinada_por_regiane_e_leandro(self):
+        bloco = self.bloco()
+        inicio = bloco[bloco.index("k:'inicio'"):bloco.index("k:'onb'")]
+        self.assertIn("msg:{p:[", inicio)
+        self.assertIn("by:'Regiane e Leandro'", inicio)
+        self.assertIn('class=\"lmsg\"', INDEX)
+        # a mensagem aparece depois do player e é só do módulo 01
+        self.assertLess(INDEX.index('class=\"player'), INDEX.index('class=\"lmsg\"'))
+        self.assertEqual(INDEX.count("by:'Regiane e Leandro'"), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

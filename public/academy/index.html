@@ -113,6 +113,10 @@ main{position:relative;z-index:3;margin-top:-30px;padding-bottom:70px}
 .chip-btn:hover{border-color:var(--gold)}
 .chip-btn.ok{background:var(--ok);border-color:var(--ok);color:#06210F}
 .chip-btn.g{background:linear-gradient(180deg,var(--gold2),var(--gold));border:0;color:#0B1426}
+.lmsg{max-width:820px;margin:0 0 22px;padding:20px 24px 18px;border-radius:14px;border:1px solid rgba(201,165,76,.22);border-left:3px solid var(--gold);background:linear-gradient(90deg,rgba(201,165,76,.09),rgba(255,255,255,.02))}
+.lmsg-k{font-size:10px;letter-spacing:3px;color:var(--gold);font-weight:600;margin-bottom:10px}
+.lmsg p{color:#DCE2EE;font-size:15px;line-height:1.7;margin:0 0 12px}
+.lmsg-by{text-align:right;color:var(--gold);font-weight:600;font-size:15px;font-style:italic;margin-top:4px}
 .ldesc{color:#C3CBDA;font-size:14px;line-height:1.65;margin:8px 0 18px;max-width:820px}
 .mats-h{font-size:11px;letter-spacing:3px;color:var(--muted);font-weight:600;margin:22px 0 10px;text-transform:uppercase}
 .mats{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
@@ -435,7 +439,7 @@ function addRow(id, title, sub, mods, wide){ ROWS.push({id,title,sub,keys:mods.m
 
 // Comece por aqui
 addRow('row-start','Comece por aqui','Boas-vindas, onboarding, plano de carreira e CRM Lead4Pro para quem está chegando',[
-  {k:'inicio',icon:'play',n:'Boas Vindas',d:'Vídeo de boas-vindas à WDT Agency. Não é o vídeo de primeiros passos do Onboarding.',lessons:[{id:'media/boas-vindas.mp4',t:'video',n:'Boas Vindas',d:'Gravação de boas-vindas.',poster:'media/boas-vindas.jpg'}]},
+  {k:'inicio',icon:'play',n:'Boas Vindas',d:'Vídeo de boas-vindas à WDT Agency. Não é o vídeo de primeiros passos do Onboarding.',lessons:[{id:'media/boas-vindas.mp4',t:'video',n:'Boas Vindas',d:'Gravação de boas-vindas.',poster:'media/boas-vindas.jpg',msg:{p:['Você não chegou aqui por acaso. Em algum momento você decidiu que merece mais: mais liberdade, mais segurança para a sua família e mais controle sobre o próprio futuro. Essa decisão já é metade do caminho.','Vão existir dias difíceis: a ligação que ninguém atende, o “não” que pesa. Cada um deles é treino. Quem continua aparecendo, aprendendo e cuidando de famílias de verdade é quem constrói uma carreira que dura.','E você não vai caminhar sozinho(a). Tem treinamento, tem time e tem a gente ao seu lado em cada passo. Assista ao vídeo, comece pelo primeiro passo e depois dê o próximo.','Estamos muito felizes de ter você com a gente.'],by:'Regiane e Leandro'}}]},
   {k:'onb',icon:'rocket',n:'Onboarding do agente',d:'Contratação com as seguradoras pela Levinson, do cadastro ao portal do agente.',lessons:ONB.map(x=>({...x})),extra:'onb'},
   {k:'carreira',icon:'chart',n:'Plano de Carreira',d:'Comissão real de 60% a 95%, os 5 níveis, como subir e manter, trilha de liderança e o plano de 3 meses.',lessons:[{id:'docs/apresentacao-carreira.html',t:'doc',n:'Apresentação: carreira na WDT Agency (slides)',d:'A mesma carreira em 15 slides ilustrados: mercado, estrutura, portfólio, comissão, níveis, liderança e o plano de 3 meses.'},{id:'docs/plano-carreira.html',t:'doc',n:'Plano de Carreira WDT Agency',d:'Comissão, níveis, liderança e o funil reverso até US$ 10 mil por mês.'}]},
   ...MODS.filter(m=>m.k==='crm').map(m=>({k:'mcrm',icon:'gear',n:'CRM Lead4Pro',d:m.d,lessons:modItems(m)})),
@@ -533,6 +537,7 @@ function renderModule(){
        ${nxt?`<button class="chip-btn g" onclick="openModule('${m.k}',${curIdx+1})">Próxima ›</button>`:''}
       </div></div>
      ${l.d?`<p class="ldesc">${l.d}</p>`:`<p class="ldesc">${m.d}</p>`}
+     ${l.msg?`<div class="lmsg"><div class="lmsg-k">UMA MENSAGEM PARA VOCÊ</div>${l.msg.p.map(t=>`<p>${t}</p>`).join('')}<div class="lmsg-by">— ${l.msg.by}</div></div>`:''}
      ${mats.length?`<div class="mats-h">Materiais desta aula</div><div class="mats">${mats.map(x=>`<a class="mat" href="${F(x.id)}" target="_blank" rel="noopener">${ftag(x)}<span>${x.n}</span></a>`).join('')}</div>`:''}
      ${m.extra==='onb'?onbExtra():''}
     </div>
