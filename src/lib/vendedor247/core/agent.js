@@ -64,10 +64,18 @@ function createAgent(deps) {
       return { ok: true }
     }
     if (call.name === "get_slots") {
+      // O modelo costuma chamar get_slots de novo depois que o lead escolheu. Se o horario escolhido pelo LEAD ainda esta
+      // livre e no futuro, a oferta anterior e mantida como esta (ids e escolha intactos); senao, nova oferta e escolha anulada.
+      const prev = (conv.offered_slots || []).find(s => s.id === conv.chosen_slot_id)
+      if (prev && prev.start > now && cal.kind !== "unavailable") {
+        let livre = false
+        try { livre = !(await cal.busy(prev.start - 1, prev.end + 1)).length } catch { livre = false }
+        if (livre) return { available: true, timezone: "ET", slots: conv.offered_slots.map(s => ({ slot_id: s.id, label: formatSlot(s.start, L(conv.lang)) })) }
+      }
       const r = await offerSlots(cal, cfg.calendar, now)
       if (!r.ok) { conv.agenda_status = r.reason; return { available: false, reason: r.reason, instruction: "Não cite horários. Pergunte o melhor dia e período; depois chame handoff com motivo agenda_indisponivel." } }
       conv.offered_slots = r.slots.map((s, i) => ({ id: "S" + (i + 1), ...s }))
-      conv.chosen_slot_id = null // oferta nova: a escolha anterior do lead (se havia) nao vale mais
+      conv.chosen_slot_id = null // horario escolhido nao esta mais livre: o lead precisa escolher de novo
       const l = L(conv.lang)
       return { available: true, timezone: "ET", slots: conv.offered_slots.map(s => ({ slot_id: s.id, label: formatSlot(s.start, l) })) }
     }

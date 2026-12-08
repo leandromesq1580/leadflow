@@ -197,6 +197,34 @@ test("book_demo: slot diferente do que o lead escolheu e recusado; escolha desfe
   assert.equal(store.getConv(PHONE).chosen_slot_id, null)
 })
 
+test("book_demo: modelo consulta get_slots DE NOVO depois da escolha -> a escolha do lead e mantida e agenda", async () => {
+  const cal = fakeCalendar([]); const { agent, store } = agentWith(cal)
+  let step = 0
+  const base = scriptedByState()
+  agent._setLlm({ async complete(a) {
+    const last = a.messages[a.messages.length - 1]
+    const lastUser = [...a.messages].reverse().find(m => m.role === "user")?.content || ""
+    if (/primeir/.test(lastUser) && last.role === "user" && step++ === 0) return { content: "", toolCalls: [{ id: "gs", name: "get_slots", args: {} }] } // reconsulta antes de agendar
+    if (/primeir/.test(lastUser) && last.role === "tool" && last.tool_call_id === "gs") return { content: "", toolCalls: [{ id: "bd", name: "book_demo", args: { slot_id: "S1" } }] }
+    return base.complete(a)
+  } })
+  await agent.handleInbound(inb("Vendedor 24/7", 0))
+  const r = await agent.handleInbound(inb("o primeiro", 60e3))
+  assert.equal(r.action, "agendado"); assert.equal(cal.created.length, 1)
+})
+test("book_demo: se o horario que o lead escolheu ficou ocupado quando o modelo reconsulta, a escolha e anulada e nada e criado", async () => {
+  const cal = fakeCalendar([]); const { agent, store } = agentWith(cal)
+  agent._setLlm(scriptedByState())
+  await agent.handleInbound(inb("Vendedor 24/7", 0))
+  const conv = store.getConv(PHONE); conv.chosen_slot_id = "S1"; store.saveConv(conv)
+  const s1 = conv.offered_slots[0]
+  cal.busyList?.push?.({ start: s1.start, end: s1.end })
+  const orig = cal.busy; cal.busy = async (a, b) => [...(await orig(a, b)), { start: s1.start, end: s1.end }]
+  agent._setLlm({ async complete({ messages }) { const l = messages[messages.length - 1]; return l.role === "tool" ? { content: "Qual horário prefere?", toolCalls: [] } : { content: "", toolCalls: [{ id: "g", name: "get_slots", args: {} }] } } })
+  await agent.handleInbound(inb("a primeira vaga", 60e3))
+  assert.equal(cal.created.length, 0); assert.equal(store.getConv(PHONE).chosen_slot_id, null)
+})
+
 // ---------- 2. Texto junto da ferramenta ----------
 test("texto+ferramenta: texto que veio junto da ferramenta e usado se a resposta final vier vazia (nao passa ao Leandro, nao duplica)", async () => {
   const { agent, sent, notes } = agentWith(fakeCalendar([]))
