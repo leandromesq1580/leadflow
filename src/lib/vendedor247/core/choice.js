@@ -1,7 +1,7 @@
 "use strict"
 // Escolha explicita de horario pelo lead. DETERMINISTICO: so o texto do lead conta, nunca o que o modelo diz que ele escolheu.
 // Devolve o slot escolhido ou null. Na duvida (varios horarios batem, nenhum bate, negacao, pergunta, texto longo) = null.
-const { zoneParts } = require("./calendar")
+import { zoneParts } from "./calendar"
 
 const strip = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
 
@@ -66,4 +66,5 @@ function chosenSlot(text, slots) {
   for (const [i, re] of ORDINALS) if (re.test(t) && slots[i]) return slots[i]
   return null
 }
-module.exports = { chosenSlot, rejectsSlot: text => NEGATION.test(strip(text).replace(/[^a-z0-9 ]/g, " ")) }
+const rejectsSlot = text => NEGATION.test(strip(text).replace(/[^a-z0-9 ]/g, " "))
+export { chosenSlot, rejectsSlot }

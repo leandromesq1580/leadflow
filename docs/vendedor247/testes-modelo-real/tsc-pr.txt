@@ -1,0 +1,37 @@
+next.config.ts(7,3): error TS2353: Object literal may only specify known properties, and 'eslint' does not exist in type 'NextConfig'.
+src/app/admin/settings/lead-routing-card.tsx(52,18): error TS2339: Property 'value' does not exist on type 'never'.
+src/app/admin/settings/lead-routing-card.tsx(53,37): error TS2339: Property 'value' does not exist on type 'never'.
+src/app/admin/settings/page.tsx(19,32): error TS2339: Property 'key' does not exist on type 'never'.
+src/app/admin/settings/page.tsx(19,41): error TS2339: Property 'value' does not exist on type 'never'.
+src/app/admin/settings/page.tsx(26,37): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(values: never, options?: { onConflict?: string | undefined; ignoreDuplicates?: boolean | undefined; count?: "exact" | "planned" | "estimated" | undefined; } | undefined): PostgrestFilterBuilder<{ ...; }, ... 5 more ..., "POST">', gave the following error.
+    Argument of type '{ key: string; value: Record<string, unknown>; updated_at: string; }' is not assignable to parameter of type 'never'.
+  Overload 2 of 2, '(values: never[], options?: { onConflict?: string | undefined; ignoreDuplicates?: boolean | undefined; count?: "exact" | "planned" | "estimated" | undefined; defaultToNull?: boolean | undefined; } | undefined): PostgrestFilterBuilder<...>', gave the following error.
+    Object literal may only specify known properties, but 'key' does not exist in type 'never[]'. Did you mean to write 'keys'?
+src/app/api/leads/[id]/pipeline/route.ts(27,75): error TS2339: Property 'name' does not exist on type '{ id: any; name: any; color: any; position: any; } | { id: any; name: any; color: any; position: any; }[]'.
+  Property 'name' does not exist on type '{ id: any; name: any; color: any; position: any; }[]'.
+src/app/api/webhook/stripe/route.ts(193,31): error TS2339: Property 'current_period_end' does not exist on type 'Subscription'.
+src/app/api/webhook/stripe/route.ts(193,65): error TS2339: Property 'current_period_end' does not exist on type 'Subscription'.
+src/app/dashboard/pipeline/page.tsx(731,56): error TS2345: Argument of type 'PipelineLead' is not assignable to parameter of type 'SetStateAction<PipelineLead | null>'.
+  Property 'position' is missing in type 'PipelineLead' but required in type 'PipelineLead'.
+src/app/wdtgroup/en/page.tsx(37,19): error TS2322: Type '{ locale: "en"; nav: { manifesto: string; services: string; differential: string; partnership: string; cta: string; }; hero: { eyebrow: string; tagline: string; taglineGold: string; statement: string; ... 4 more ...; ctaSecondary: string; }; ... 12 more ...; footer: { ...; }; }' is not assignable to type '{ locale: "pt"; nav: { manifesto: string; services: string; differential: string; partnership: string; cta: string; }; hero: { eyebrow: string; tagline: string; taglineGold: string; statement: string; ... 4 more ...; ctaSecondary: string; }; ... 12 more ...; footer: { ...; }; }'.
+  Types of property 'locale' are incompatible.
+    Type '"en"' is not assignable to type '"pt"'.
+src/app/wdtgroup/es/page.tsx(37,19): error TS2322: Type '{ locale: "es"; nav: { manifesto: string; services: string; differential: string; partnership: string; cta: string; }; hero: { eyebrow: string; tagline: string; taglineGold: string; statement: string; ... 4 more ...; ctaSecondary: string; }; ... 12 more ...; footer: { ...; }; }' is not assignable to type '{ locale: "pt"; nav: { manifesto: string; services: string; differential: string; partnership: string; cta: string; }; hero: { eyebrow: string; tagline: string; taglineGold: string; statement: string; ... 4 more ...; ctaSecondary: string; }; ... 12 more ...; footer: { ...; }; }'.
+  Types of property 'locale' are incompatible.
+    Type '"es"' is not assignable to type '"pt"'.
+src/components/pwa-register.tsx(50,9): error TS2322: Type 'Uint8Array<ArrayBufferLike>' is not assignable to type 'string | BufferSource | null | undefined'.
+  Type 'Uint8Array<ArrayBufferLike>' is not assignable to type 'ArrayBufferView<ArrayBuffer>'.
+    Types of property 'buffer' are incompatible.
+      Type 'ArrayBufferLike' is not assignable to type 'ArrayBuffer'.
+        Type 'SharedArrayBuffer' is missing the following properties from type 'ArrayBuffer': resizable, resize, detached, transfer, transferToFixedLength
+src/lib/push-notify.ts(25,36): error TS7016: Could not find a declaration file for module 'web-push'. '/home/hermes/DEV-APPS/leadflow-vendedor247-lf/node_modules/web-push/src/index.js' implicitly has an 'any' type.
+  Try `npm i --save-dev @types/web-push` if it exists or add a new declaration (.d.ts) file containing `declare module 'web-push';`
+tests/automation-birthday-yearly-idempotency.test.ts(52,35): error TS2339: Property 'automation_id' does not exist on type '{ id: string; created_at: string; }'.
+tests/automation-birthday-yearly-idempotency.test.ts(52,72): error TS2339: Property 'lead_id' does not exist on type '{ id: string; created_at: string; }'.
+tests/automation-birthday-yearly-idempotency.test.ts(53,46): error TS2339: Property 'meeting_id' does not exist on type '{ id: string; created_at: string; }'.
+tests/automation-birthday-yearly-idempotency.test.ts(53,103): error TS2339: Property 'period_key' does not exist on type '{ id: string; created_at: string; }'.
+tests/equipe-notifications-db.test.ts(41,96): error TS18046: 'original' is of type 'unknown'.
+tests/equipe-notifications-db.test.ts(49,71): error TS18046: 'original' is of type 'unknown'.
+tests/settings-state-bulk.test.ts(13,73): error TS1501: This regular expression flag is only available when targeting 'es2018' or later.
+tests/settings-state-bulk.test.ts(14,72): error TS1501: This regular expression flag is only available when targeting 'es2018' or later.

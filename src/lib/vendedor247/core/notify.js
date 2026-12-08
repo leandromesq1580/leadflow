@@ -1,7 +1,7 @@
 "use strict"
 // Aviso ao Leandro (especificacao, secao 4).
-const { formatSlot } = require("./calendar")
-const { digits } = require("./phone")
+import { formatSlot } from "./calendar"
+import { digits } from "./phone"
 
 const chatLink = phone => `https://wa.me/${digits(phone)}`
 const val = (x, d = "não informado") => (x && String(x).trim()) || d
@@ -35,7 +35,7 @@ function reminderText(conv, booking, kind, lang) {
   const tx = {
     pt: { d24: `Lembrete: sua demo do Vendedor 24/7 com o Leandro é amanhã, ${when}. Link: ${booking.meetLink}`, h1: `Daqui a 1 hora: demo com o Leandro, ${when}. Link: ${booking.meetLink}` },
     en: { d24: `Reminder: your Vendedor 24/7 demo with Leandro is tomorrow, ${when}. Link: ${booking.meetLink}`, h1: `In 1 hour: demo with Leandro, ${when}. Link: ${booking.meetLink}` },
-    es: { d24: `Recordatorio: su demo de Vendedor 24/7 con Leandro es mañana, ${when}. Enlace: ${booking.meetLink}`, h1: `En 1 hora: demo con Leandro, ${when}. Enlace: ${booking.meetLink}` },
+    es: { d24: `Recordatorio: tu demo de Vendedor 24/7 con Leandro es mañana, ${when}. Enlace: ${booking.meetLink}`, h1: `En 1 hora: demo con Leandro, ${when}. Enlace: ${booking.meetLink}` },
   }
   return tx[lang][kind]
 }
@@ -45,7 +45,7 @@ function confirmationText(booking, lang) {
   return {
     pt: `Demo confirmada: ${when} (30 min). Link do Meet: ${booking.meetLink}\nNa demo você vê como o funil completo funciona na prática.`,
     en: `Demo confirmed: ${when} (30 min). Meet link: ${booking.meetLink}\nIn the demo you'll see how the full funnel works in practice.`,
-    es: `Demo confirmada: ${when} (30 min). Enlace de Meet: ${booking.meetLink}\nEn la demo verá cómo funciona el embudo completo en la práctica.`,
+    es: `Demo confirmada: ${when} (30 min). Enlace de Meet: ${booking.meetLink}\nEn la demo verás cómo funciona el embudo completo en la práctica.`,
   }[lang]
 }
-module.exports = { bookedNotice, handoffNotice, reminderText, confirmationText, chatLink }
+export { bookedNotice, handoffNotice, reminderText, confirmationText, chatLink }

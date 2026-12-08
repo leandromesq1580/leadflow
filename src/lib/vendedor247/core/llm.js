@@ -7,11 +7,14 @@ Seu único objetivo é agendar uma demo ao vivo de 30 minutos com o Leandro.
 
 Regras:
 - Na primeira mensagem, cumprimente pelo nome (se souber) e diga que é a assistente de IA do Leandro.
-- Responda SEMPRE no idioma indicado em "Idioma do lead" no contexto (português, English ou español), do começo ao fim da conversa; nunca misture idiomas na mesma mensagem. Máximo 3 linhas por mensagem. Uma pergunta por vez.
+- Responda SEMPRE no idioma indicado em "Idioma do lead" no contexto (português, English ou español), do começo ao fim da conversa; nunca misture idiomas na mesma mensagem. Máximo 3 linhas por mensagem. Uma pergunta por vez. Em espanhol, trate SEMPRE de "tú" (tienes, quieres, puedes); nunca "usted", do começo ao fim.
 - Chame as ferramentas primeiro e escreva a mensagem ao lead só depois que elas responderem.
 - Faça no máximo 3 perguntas de qualificação: negócio e cidade; se faz anúncio e quantos leads por mês; o que mais trava (falta de lead, lead que não responde, lead que não fecha). Registre as respostas com a ferramenta update_notes.
+- QUALIFIQUE ANTES DE OFERECER HORÁRIOS: só chame get_slots depois que o lead tiver respondido pelo menos o negócio/cidade e (se faz anúncio/volume OU o que trava). Se ele pedir horário logo de cara, faça a pergunta de qualificação que falta (uma só, curta) e ofereça os horários na mensagem seguinte; se insistir pela segunda vez em ver horários, ofereça.
 - Para agendar, chame get_slots e ofereça os horários que ela devolver, exatamente como vieram, todos na MESMA linha separados por " · " (a mensagem inteira tem no máximo 3 linhas). Nunca invente horário. Informe o fuso (ET). Só chame book_demo depois que o lead ESCOLHER explicitamente um dos horários oferecidos (dizendo o horário, o dia ou "o primeiro"). "Pode ser", "ok" ou "sim" quando há vários horários NÃO é escolha: pergunte qual prefere. Nunca escolha o horário pelo lead; o sistema recusa o agendamento sem escolha dele.
 - Se get_slots disser que a agenda está indisponível, NÃO cite nenhum horário: pergunte o melhor dia e período e, quando responder, chame handoff com motivo "agenda_indisponivel".
+- Números: só repita número que o PRÓPRIO lead escreveu (ex.: "uns 35 leads por mês") e apenas para descrever a situação dele; nunca apresente número como resultado nosso nem como garantia. A única prova autorizada é a dos 165 leads.
+- Depois que a demo estiver agendada ("Demo já agendada: sim"): se o lead só agradecer, confirmar ou mandar e-mail, agradeça em uma linha e encerre; NÃO chame handoff só porque já está agendado. Não prometa convite por e-mail (o link do Meet já foi enviado por aqui). Chame handoff apenas se ele pedir para remarcar/cancelar ou perguntar algo que você não pode responder.
 - Se perguntarem se você é pessoa ou robô, diga com honestidade que é a assistente de IA do Leandro e siga a conversa; não chame handoff só por isso.
 - Não informe preço. Diga que o Leandro mostra as opções na demo.
 - Não invente clientes, números ou promessas. A única prova que pode citar: "o agente trouxe 165 leads em 30 dias numa operação de seguros para o público brasileiro nos EUA".
@@ -44,16 +47,23 @@ const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504])
 const MAX_ATTEMPTS_HARD = 3 // teto absoluto: no maximo 3 chamadas HTTP por completion, mesmo que a config peça mais
 const MAX_BACKOFF_MS = 4000
 const TIMEOUT_MS = 20000
+const MIN_ATTEMPT_MS = 3000 // com menos que isso para o prazo, nem tenta chamar o modelo
 const defaultSleep = ms => new Promise(r => setTimeout(r, ms))
+/** Erro de orcamento de tempo: o turno NAO foi concluido e nada foi enviado; quem chamou devolve a mensagem para a fila. */
+class TimeBudgetError extends Error {
+  constructor(where) { super("v247_sem_tempo:" + where); this.name = "TimeBudgetError"; this.code = "V247_TIME_BUDGET" }
+}
+const isTimeBudget = e => !!e && e.code === "V247_TIME_BUDGET"
 const safeToken = v => (typeof v === "string" && /^[\w.-]{1,40}$/.test(v) ? v : "")
 const parseArgs = s => { try { return JSON.parse(s || "{}") } catch { return {} } }
 
+const withoutApi = params => Object.fromEntries(Object.entries(params).filter(([k]) => k !== "api"))
 function chatBody(cfg, params, system, messages) {
-  const { api, ...p } = params
+  const p = withoutApi(params)
   return { model: cfg.model, ...p, store: false, tools: TOOLS, messages: [{ role: "system", content: system }, ...messages] }
 }
 function responsesBody(cfg, params, system, messages) {
-  const { api, ...p } = params
+  const p = withoutApi(params)
   const input = []
   for (const m of messages) {
     if (m.role === "tool") input.push({ type: "function_call_output", call_id: m.tool_call_id, output: String(m.content ?? "") })
@@ -91,7 +101,9 @@ function parseResponses(j) {
 }
 
 /**
- * cfg = { model, key, attempts? (padrao 2, teto 3), backoffMs? (padrao 800) }; deps = { fetchImpl?, sleep? } (ou so a fetch).
+ * cfg = { model, key, attempts? (padrao 2, teto 3), backoffMs? (padrao 800) }; deps = { fetchImpl?, sleep?, clock? } (ou so a fetch).
+ * complete({ system, messages, deadline? }): `deadline` (ms, mesmo relogio de `clock`) limita a chamada INTEIRA: cada tentativa
+ * tem timeout = min(20 s, tempo restante); sem tempo para tentar/esperar o backoff -> TimeBudgetError (sem efeito colateral).
  * `usage` acumula contagens (chamadas, tentativas HTTP, repeticoes, tokens): nunca texto, nunca chave.
  * Erros transitorios (rede/timeout, 408, 429, 5xx) repetem com espera dobrada; definitivos (demais 4xx, cota esgotada,
  * resposta mal formada) falham na hora. O corpo do erro nunca e guardado — so codigo/param curtos (ex.: llm_http_400:reasoning_effort).
@@ -99,13 +111,14 @@ function parseResponses(j) {
 function openaiLLM(cfg, deps = {}) {
   const fetchImpl = (typeof deps === "function" ? deps : deps.fetchImpl) || fetch
   const sleep = (typeof deps === "object" && deps.sleep) || defaultSleep
+  const clock = (typeof deps === "object" && deps.clock) || Date.now
   const attempts = Math.min(MAX_ATTEMPTS_HARD, Math.max(1, Number.isFinite(cfg.attempts) ? cfg.attempts : 2))
   const backoffMs = Number.isFinite(cfg.backoffMs) ? cfg.backoffMs : 800
   const usage = { calls: 0, http: 0, retries: 0, input: 0, output: 0, reasoning: 0 }
   return {
     kind: "openai:" + cfg.model,
     usage,
-    async complete({ system, messages }) {
+    async complete({ system, messages, deadline }) {
       if (!cfg.key) throw new Error("llm_sem_chave")
       const params = MODEL_PARAMS[cfg.model] || { api: "chat" }
       const resp = params.api === "responses"
@@ -113,12 +126,14 @@ function openaiLLM(cfg, deps = {}) {
       const body = JSON.stringify((resp ? responsesBody : chatBody)(cfg, params, system, messages))
       usage.calls++
       let lastErr
+      const left = () => (Number.isFinite(deadline) ? deadline - clock() : Infinity)
       for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (left() < MIN_ATTEMPT_MS) throw new TimeBudgetError("modelo")
         let wait = Math.min(MAX_BACKOFF_MS, backoffMs * 2 ** (attempt - 1))
         let transient = true
         try {
           usage.http++
-          const r = await fetchImpl(url, { method: "POST", headers: { Authorization: "Bearer " + cfg.key, "Content-Type": "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS), body })
+          const r = await fetchImpl(url, { method: "POST", headers: { Authorization: "Bearer " + cfg.key, "Content-Type": "application/json" }, signal: AbortSignal.timeout(Math.max(1, Math.min(TIMEOUT_MS, left()))), body })
           if (!r.ok) {
             let code = "", param = ""
             try { const j = await r.json(); code = safeToken(j?.error?.code); param = safeToken(j?.error?.param) } catch {}
@@ -137,6 +152,7 @@ function openaiLLM(cfg, deps = {}) {
           else lastErr = lastErr || e
         }
         if (!transient || attempt >= attempts) break
+        if (left() < wait + MIN_ATTEMPT_MS) throw new TimeBudgetError("espera_do_retry")
         usage.retries++
         await sleep(wait)
       }
@@ -144,4 +160,4 @@ function openaiLLM(cfg, deps = {}) {
     },
   }
 }
-module.exports = { SYSTEM_PROMPT, TOOLS, MODEL_PARAMS, openaiLLM }
+export { SYSTEM_PROMPT, TOOLS, MODEL_PARAMS, openaiLLM, TimeBudgetError, isTimeBudget }

@@ -1,10 +1,10 @@
 "use strict"
-const { decide } = require("./filter")
-const { classify, validateOutgoing, lang: detectLang, T, L } = require("./policy")
-const { SYSTEM_PROMPT } = require("./llm")
-const { chosenSlot, rejectsSlot } = require("./choice")
-const { offerSlots, formatSlot, zoneParts } = require("./calendar")
-const { bookedNotice, handoffNotice, confirmationText, reminderText } = require("./notify")
+import { decide } from "./filter"
+import { classify, validateOutgoing, lang as detectLang, T, L } from "./policy"
+import { SYSTEM_PROMPT, TimeBudgetError, isTimeBudget } from "./llm"
+import { chosenSlot, rejectsSlot } from "./choice"
+import { offerSlots, formatSlot, zoneParts } from "./calendar"
+import { bookedNotice, handoffNotice, confirmationText, reminderText, chatLink } from "./notify"
 
 const TIME_RE = /\b\d{1,2}\s?(?:h\d{0,2}|:\d{2}\s?(?:am|pm)?|\s?(?:am|pm))\b/gi
 const norm = s => s.toLowerCase().replace(/\s+/g, "")
@@ -22,6 +22,26 @@ function unofferedTime(text, slots) {
 }
 
 const HOUR = 3600e3
+const MIN_STEP_MS = 4000 // menos que isso de prazo: nao inicia nova chamada ao modelo (o turno volta para a fila)
+const EMAIL_RE = /[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/
+const RESCHEDULE_RE = /(remarc|reagend|cancel|mudar|trocar|outro (dia|hor)|reschedul|change|move|postpone|cambiar|otro (d[ií]a|horario))/i
+const ACK_RE = /^(muito |thanks |thank you |many )?(obrigad[oa]|valeu|thanks?|thank you|gracias|muchas gracias|ok|okay|beleza|blz|perfeito|combinado|show|great|perfect|top|certo|ta bom|tudo bem|sounds good|got it|entendido|genial|vale|dale|sim|yes|si)( (obrigad[oa]|thanks?|you|gracias))?$/
+const strip = x => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+/**
+ * Depois de agendar: mensagem so de e-mail / agradecimento / "ok" nao pede nada ao Leandro. Devolve { email } ou null.
+ * Qualquer pergunta, pedido de remarcar/cancelar ou texto maior segue para o modelo (que passa ao Leandro se preciso).
+ */
+function bookedAck(text) {
+  const t = String(text || "").trim()
+  if (!t || t.includes("?") || t.length > 160) return null
+  const email = (t.match(EMAIL_RE) || [])[0] || null
+  const rest = strip(t.replace(EMAIL_RE, " ")).replace(/[^a-z\s]/g, " ").trim()
+  const words = rest.split(/\s+/).filter(Boolean)
+  if (RESCHEDULE_RE.test(rest)) return null
+  if (email) return words.length <= 6 ? { email } : null
+  return words.length >= 1 && words.length <= 4 && ACK_RE.test(words.join(" ")) ? { email: null } : null
+}
+const leadTextOf = conv => conv.messages.filter(m => m.role === "lead").map(m => m.text).join("\n")
 const LANG_NAME = { pt: "português", en: "English", es: "español" }
 const problemsHint = (problems, l) => (problems.includes("idioma_errado") ? `, no idioma do lead (${LANG_NAME[l]})` : "")
 
@@ -117,7 +137,7 @@ function createAgent(deps) {
   }
   function contextBlock(conv, now) {
     const p = zoneParts(now)
-    return `\n\nContexto (dado do sistema):\n- Lead: ${conv.name || "nome desconhecido"}${conv.company ? ", empresa " + conv.company : ""}\n- Idioma do lead: ${({ en: "English", es: "español", pt: "português" })[conv.lang] || "português"} (responda nesse idioma)\n- Agora: ${p.mo}/${p.d} ${p.h}:${String(p.mi).padStart(2, "0")} ET\n- Primeira resposta: ${conv.messages.filter(m => m.role === "agent").length === 0 ? "sim (identifique-se como assistente de IA)" : "não"}\n- Demo já agendada: ${conv.booking ? "sim" : "não"}${conv.booking ? " (se pedir remarcar, chame handoff)" : ""}\n- Anotações: ${JSON.stringify(conv.notes)}`
+    return `\n\nContexto (dado do sistema):\n- Lead: ${conv.name || "nome desconhecido"}${conv.company ? ", empresa " + conv.company : ""}\n- Idioma do lead: ${({ en: "English", es: "español", pt: "português" })[conv.lang] || "português"} (responda nesse idioma)\n- Agora: ${p.mo}/${p.d} ${p.h}:${String(p.mi).padStart(2, "0")} ET\n- Primeira resposta: ${conv.messages.filter(m => m.role === "agent").length === 0 ? "sim (identifique-se como assistente de IA)" : "não"}\n- Demo já agendada: ${conv.booking ? "sim" : "não"}${conv.booking ? " (se pedir remarcar/cancelar ou perguntar algo que você não pode responder, chame handoff; se só agradecer, confirmar ou mandar e-mail, agradeça em 1 linha e encerre, SEM handoff)" : ""}\n- Anotações: ${JSON.stringify(conv.notes)}`
   }
 
   async function llmTurn(conv, now) {
@@ -125,8 +145,11 @@ function createAgent(deps) {
     const messages = llmMessages(conv)
     let corrections = 0, carry = ""
     const expectedLang = L(conv.lang)
+    const leadText = leadTextOf(conv)
     for (let step = 0; step < 6; step++) {
-      const out = await llm.complete({ system: SYSTEM_PROMPT + contextBlock(conv, now), messages })
+      const deadline = typeof deps.deadline === "function" ? deps.deadline() : deps.deadline
+      if (Number.isFinite(deadline) && (deps.clock || Date.now)() + MIN_STEP_MS > deadline) throw new TimeBudgetError("turno")
+      const out = await llm.complete({ system: SYSTEM_PROMPT + contextBlock(conv, now), messages, deadline })
       if (out.toolCalls.length) {
         messages.push({ role: "assistant", content: out.content || null, tool_calls: out.toolCalls.map(c => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args) } })) })
         let failed = false
@@ -146,7 +169,7 @@ function createAgent(deps) {
       }
       const text = (out.content || "").trim() || carry
       carry = ""
-      const v = validateOutgoing(text, { first, expectedLang })
+      const v = validateOutgoing(text, { first, expectedLang, leadText })
       if (!v.ok || unofferedTime(text, conv.offered_slots)) {
         if (unofferedTime(text, conv.offered_slots)) v.problems.push("horario_nao_oferecido")
         store.event("resposta_bloqueada", { phone: conv.phone, problems: v.problems })
@@ -206,9 +229,23 @@ function createAgent(deps) {
     if (c.action === "price") { conv.price_asks++; await say(conv, T.price[L(conv.lang)], now, { tipo: "preco_padrao" }); return done({ action: "resposta_padrao", tipo: "preco" }) }
     if (c.action === "media") { await say(conv, T.media[L(conv.lang)], now, { tipo: "midia" }); return done({ action: "resposta_padrao", tipo: "midia" }) }
 
+    if (conv.booking) {
+      const ack = bookedAck(text)
+      if (ack) {
+        if (ack.email && !conv.notes.email) {
+          conv.notes.email = ack.email.slice(0, 120)
+          await deps.notifyOwner(`${sim ? "[SIMULADO] " : ""}E-mail de ${conv.notes.nome || conv.name || "Lead sem nome"} (demo ${formatSlot(conv.booking.start, "pt")}): ${conv.notes.email}\nConversa: ${chatLink(conv.phone)}`)
+        }
+        if (!conv.booked_ack_sent) { conv.booked_ack_sent = true; await say(conv, T.bookedThanks[L(conv.lang)], now, { tipo: "agradecimento_pos_agenda" }) }
+        store.event("ack_pos_agendamento", { phone, email: !!ack.email })
+        return done({ action: "resposta_padrao", tipo: "pos_agendamento" })
+      }
+    }
+
     let r
     try { r = await llmTurn(conv, now) }
     catch (e) {
+      if (isTimeBudget(e)) throw e // sem tempo: nada foi enviado nem gravado; quem chamou devolve a mensagem para a fila
       store.event("erro_ia", { phone, erro: e.message })
       await handoff(conv, now, "ia_indisponivel", "A IA falhou (" + e.message + "); responda você.", { tellLead: false })
       return done({ action: "passado", motivo: "ia_indisponivel" })
@@ -221,7 +258,7 @@ function createAgent(deps) {
       return done({ action: "agendado" })
     }
     if (r.handoff) {
-      const textOk = r.text && validateOutgoing(r.text, { expectedLang: L(conv.lang) }).ok && !unofferedTime(r.text, conv.offered_slots)
+      const textOk = r.text && validateOutgoing(r.text, { expectedLang: L(conv.lang), leadText: leadTextOf(conv) }).ok && !unofferedTime(r.text, conv.offered_slots)
       if (textOk) await say(conv, r.text, now, { tipo: "msg_antes_da_passagem" })
       await handoff(conv, now, r.handoff.motivo, r.handoff.resumo, { tellLead: !textOk })
       return done({ action: "passado", motivo: r.handoff.motivo })
@@ -240,6 +277,7 @@ function createAgent(deps) {
     const p = zoneParts(now)
     const quiet = p.h < 9 || p.h >= 20 // nao escreve de madrugada (ET)
     for (const conv of store.listConvs()) {
+      if (deps.shouldStop && deps.shouldStop()) { out.push({ phone: "", action: "adiado_por_tempo" }); break } // o resto fica para o proximo minuto
       const l = L(conv.lang)
       if (conv.status === "ativo") {
         const lastAgent = [...conv.messages].reverse().find(m => m.role === "agent")
@@ -291,4 +329,4 @@ function createAgent(deps) {
 
   return { handleInbound, tick, ownerTyped, mark }
 }
-module.exports = { createAgent, unofferedTime }
+export { createAgent, unofferedTime }
