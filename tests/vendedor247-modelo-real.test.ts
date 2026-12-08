@@ -186,6 +186,21 @@ test("book_demo: modelo chama sem o lead ter escolhido -> recusado em codigo, na
   const r2 = await agent.handleInbound(inb("o primeiro", 120e3))
   assert.equal(r2.action, "agendado"); assert.equal(cal.created.length, 1); assert.equal(store.getConv(PHONE).booking.start, cal.created[0].start)
 })
+test("book_demo: slot_id em formato '1' / 's1' (modelo menor) vale como S1, mas a trava de escolha do lead continua valendo", async () => {
+  for (const fmt of ["1", "s1", 1]) {
+    const cal = fakeCalendar([]); const { agent, store } = agentWith(cal)
+    const base = scriptedByState()
+    agent._setLlm({ async complete(a) { const o = await base.complete(a); for (const c of o.toolCalls) if (c.name === "book_demo") c.args.slot_id = fmt; return o } })
+    await agent.handleInbound(inb("Vendedor 24/7", 0))
+    const r = await agent.handleInbound(inb("o primeiro", 60e3))
+    assert.equal(r.action, "agendado", String(fmt)); assert.equal(cal.created.length, 1)
+  }
+  const cal = fakeCalendar([]); const { agent } = agentWith(cal) // sem escolha do lead, formato "1" tambem e recusado
+  const base = scriptedByState({ premature: true })
+  agent._setLlm({ async complete(a) { const o = await base.complete(a); for (const c of o.toolCalls) if (c.name === "book_demo") c.args.slot_id = "1"; return o } })
+  await agent.handleInbound(inb("Vendedor 24/7", 0)); await agent.handleInbound(inb("pode ser", 60e3))
+  assert.equal(cal.created.length, 0)
+})
 test("book_demo: slot diferente do que o lead escolheu e recusado; escolha desfeita por 'nenhum' tambem", async () => {
   const cal = fakeCalendar([]); const { agent, store } = agentWith(cal)
   agent._setLlm(scriptedByState({ wrongSlot: true }))

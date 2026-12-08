@@ -81,7 +81,9 @@ function createAgent(deps) {
     }
     if (call.name === "book_demo") {
       if (conv.booking) return { ok: false, error: "ja_agendado" }
-      const slot = (conv.offered_slots || []).find(s => s.id === a.slot_id)
+      // Modelos menores mandam "1" ou "s1" em vez de "S1": aceita so esse formato (id = "S" + posicao oferecida).
+      const wanted = /^s?\s*(\d)$/i.test(String(a.slot_id ?? "").trim()) ? "S" + String(a.slot_id).replace(/\D/g, "") : a.slot_id
+      const slot = (conv.offered_slots || []).find(s => s.id === wanted)
       if (!slot) return { ok: false, error: "slot_nao_foi_oferecido: chame get_slots" }
       // Trava em codigo: so agenda o horario que o PROPRIO LEAD escolheu em mensagem dele (conv.chosen_slot_id e
       // preenchido por chosenSlot() a partir do texto do lead, nunca pelo modelo). Sem escolha = nada e criado.
