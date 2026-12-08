@@ -1,0 +1,17 @@
+{
+  "name": "vendedor247-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agente de IA no WhatsApp do 863 que agenda demo do Vendedor 24/7 (modo teste por padrao)",
+  "main": "src/server.js",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js",
+    "simulate": "node simulate/run.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.3",
+    "whatsapp-web.js": "github:lindionez/whatsapp-web.js#feat/fix-_serialized-id-fallback"
+  }
+}
