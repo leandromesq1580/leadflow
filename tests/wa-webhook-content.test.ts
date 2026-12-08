@@ -32,7 +32,7 @@ function fixture() {
         return chain
       } }
     } },
-    '@/lib/wa-conversation-routing': routing,
+    '@/lib/wa-conversation-routing': routing, '@/lib/vendedor247/hook': { vendedor247Hook: async () => {} },
     '@/lib/buyer-locale': {},
     '@/lib/push-notify': { pushToBuyer: async () => { calls.push++ } },
   }).POST
