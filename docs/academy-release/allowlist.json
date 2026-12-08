@@ -1273,7 +1273,7 @@
   },
   {
     "path": "index.html",
-    "sha256": "e2028d25256319348cd7004bad3c75a30dd3c008c9876211a26d103ee5e33c8c",
+    "sha256": "c6427d218b03506fb0e2190971c1313030d05f0adc8a56206a2ee4ffc792d048",
     "approved": true,
     "provenance": "release-authorization-provenance.json"
   },
