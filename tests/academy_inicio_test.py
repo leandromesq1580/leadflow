@@ -42,7 +42,7 @@ class AcademyInicioTest(unittest.TestCase):
         self.assertIn('class=\"lmsg\"', INDEX)
         # a mensagem aparece depois do player e é só do módulo 01
         self.assertLess(INDEX.index('class=\"player'), INDEX.index('class=\"lmsg\"'))
-        self.assertEqual(INDEX.count("by:'Regiane e Leandro'"), 1)
+        self.assertEqual(inicio.count("by:'Regiane e Leandro'"), 1)
 
 
 if __name__ == '__main__':
