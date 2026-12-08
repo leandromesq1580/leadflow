@@ -94,6 +94,8 @@ test('falha do banco vira 503 genérico, sem vazar mensagem nem dados', async ()
 })
 
 // ── SQL real (PGlite): uma sessão só; prova a lógica, NÃO a disputa entre conexões.
+type LeadRow = { phone: string; phone_digits: string; assigned_to: string; platform: string; form_name: string; status: string
+  raw_data: { empresa: string; intake_idem: string }; meta_lead_id: string | null; assigned_at: string | null; notified_at: string | null; delivery_credit_id: string | null }
 const buyer = '00000000-0000-0000-0000-000000000001'
 const other = '00000000-0000-0000-0000-000000000002'
 const pipe = '00000000-0000-0000-0000-0000000000a1'
@@ -134,7 +136,7 @@ test('SQL: cria lead + cartão no estágio, sem recibo, sem crédito, sem meta_l
   try {
     const r = await call('+55 (11) 99999-8888', 'k1')
     assert.equal(r.created, true)
-    const lead = (await db.query<any>('SELECT * FROM leads WHERE id=$1', [r.lead_id])).rows[0]
+    const lead = (await db.query<LeadRow>('SELECT * FROM leads WHERE id=$1', [r.lead_id])).rows[0]
     assert.equal(lead.phone, '+5511999998888')
     assert.equal(lead.phone_digits, '5511999998888')
     assert.equal(lead.assigned_to, buyer)
@@ -147,12 +149,12 @@ test('SQL: cria lead + cartão no estágio, sem recibo, sem crédito, sem meta_l
     assert.equal(lead.assigned_at, null)
     assert.equal(lead.notified_at, null)
     assert.equal(lead.delivery_credit_id, null)
-    const pl = (await db.query<any>('SELECT * FROM pipeline_leads WHERE lead_id=$1', [r.lead_id])).rows
+    const pl = (await db.query<{ stage_id: string; pipeline_id: string }>('SELECT * FROM pipeline_leads WHERE lead_id=$1', [r.lead_id])).rows
     assert.equal(pl.length, 1)
     assert.equal(pl[0].stage_id, stage)
     assert.equal(pl[0].pipeline_id, pipe)
-    assert.equal((await db.query<any>('SELECT count(*)::int n FROM lead_delivery_receipts')).rows[0].n, 0)
-    assert.equal((await db.query<any>('SELECT total_used FROM credits')).rows[0].total_used, 3)
+    assert.equal((await db.query<{ n: number }>('SELECT count(*)::int n FROM lead_delivery_receipts')).rows[0].n, 0)
+    assert.equal((await db.query<{ total_used: number }>('SELECT total_used FROM credits')).rows[0].total_used, 3)
   } finally { await db.close() }
 })
 
@@ -169,8 +171,8 @@ test('SQL: idempotência por idem e dedupe por telefone/30 dias', async () => {
     const other2 = await call('+5521988887777', 'k3')
     assert.equal(other2.created, true)
     assert.notEqual(other2.lead_id, a.lead_id)
-    assert.equal((await db.query<any>('SELECT count(*)::int n FROM leads')).rows[0].n, 2)
-    assert.equal((await db.query<any>('SELECT count(*)::int n FROM pipeline_leads')).rows[0].n, 2)
+    assert.equal((await db.query<{ n: number }>('SELECT count(*)::int n FROM leads')).rows[0].n, 2)
+    assert.equal((await db.query<{ n: number }>('SELECT count(*)::int n FROM pipeline_leads')).rows[0].n, 2)
 
     // fora da janela de 30 dias: novo cartão
     await db.query("UPDATE leads SET created_at = now() - interval '31 days' WHERE id=$1", [a.lead_id])
@@ -193,7 +195,7 @@ test('SQL: lead de seguro do mesmo telefone não engole a entrada do site; desti
     await assert.rejects(call('+5511111111111', 'k9', 'X', [buyer, pipe, stageOther]), /invalid_target/)
     await assert.rejects(call('123', 'k9'), /invalid_phone/)
     await assert.rejects(call('+5511111111111', 'k9', '  '), /invalid_name/)
-    assert.equal((await db.query<any>("SELECT count(*)::int n FROM leads WHERE platform='site'")).rows[0].n, 1)
+    assert.equal((await db.query<{ n: number }>("SELECT count(*)::int n FROM leads WHERE platform='site'")).rows[0].n, 1)
   } finally { await db.close() }
 })
 
