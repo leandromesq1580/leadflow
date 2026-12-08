@@ -123,7 +123,7 @@ export async function POST(request: NextRequest) {
 
     // Agente Vendedor 24/7 — SÓ no canal do Leandro (863). Nos demais canais retorna na 1ª linha.
     // Nunca altera a resposta abaixo: o fluxo normal do CRM continua idêntico.
-    await vendedor247Hook(db, { bridgeOwner, isOut, contactPhone, body: body || '', type, name: push_name })
+    await vendedor247Hook(db, { bridgeOwner, isOut, contactPhone, rawContact: String((isOut ? to : from) ?? ''), body: body || '', type, name: push_name })
 
     // Conta de VENDAS (prospect chegando pela página de vendas). Usada abaixo.
     const NEW_CLIENT_BUYER = '2b1971f5-cfa4-4256-bd9e-44c14cd61ffc'

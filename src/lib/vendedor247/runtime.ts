@@ -13,7 +13,7 @@ import { sendWhatsApp } from '@/lib/notifications'
 import { SITE_LEAD_FORM } from '@/lib/site-lead-intake'
 import { whatsAppPhoneVariants, whatsAppStoredPhoneVariants } from '@/lib/wa-conversation-routing'
 import { V247_OWNER_BUYER_ID, V247_SETTINGS_KEY, parseSettings, coreConfig, type V247Settings } from './config'
-import { createMemoryStore, loadConvs, flush, last4, type StoreDb, type Conv, type MemoryStore } from './store'
+import { createMemoryStore, loadConvs, flush, last4, readHistory, writeHistory, type StoreDb, type Conv, type MemoryStore } from './store'
 // Núcleo (JS, testado com 12 conversas simuladas).
 import { createAgent } from './core/agent.js'
 import { decide } from './core/filter.js'
@@ -76,9 +76,11 @@ async function messageContext(db: StoreDb, phone: string, now: number) {
   const stored = whatsAppStoredPhoneVariants(phone)
   const since = new Date(now - 72 * HOUR).toISOString()
 
-  const { data: leads } = await db.from('leads').select('form_name, created_at, name')
+  const { data: leads } = await db.from('leads').select('form_name, created_at, name, archived')
     .in('phone_digits', variants).limit(50)
-  const formLeads = (leads || []).filter((l: any) => l.form_name === SITE_LEAD_FORM && l.created_at >= since)
+  // Lead ARQUIVADO não vale como critério de entrada (ex.: cadastro de teste). Arquivado de OUTRO funil continua
+  // contando como "outro funil" abaixo: na dúvida, o agente fica quieto.
+  const formLeads = (leads || []).filter((l: any) => l.form_name === SITE_LEAD_FORM && l.created_at >= since && !l.archived)
     .map((l: any) => ({ whatsapp: phone, recebido: l.created_at, nome: l.name, empresa: '' }))
   let otherFunnel = (leads || []).some((l: any) => l.form_name !== SITE_LEAD_FORM)
   if (!otherFunnel) { // cliente cadastrado também é "outro funil"
@@ -107,7 +109,7 @@ const asConv = (c: Conv | undefined | null) => (c && c.phone ? c : null)
 
 // ---------- entrada pelo webhook ----------
 
-export type InboundEvent = { phone: string; text: string; type?: string; name?: string; now?: number }
+export type InboundEvent = { phone: string; text: string; type?: string; name?: string; now?: number; isGroup?: boolean; isBroadcast?: boolean }
 
 /** Mensagem recebida: decide ANTES de guardar texto; elegível entra na fila. Devolve o que fez. */
 export async function onInbound(db: StoreDb, ev: InboundEvent, over: Deps = {}) {
@@ -117,37 +119,53 @@ export async function onInbound(db: StoreDb, ev: InboundEvent, over: Deps = {}) 
   const phone = digits(ev.phone)
   const [conv] = await loadConvs(db, [phone])
   const ctx = await messageContext(db, phone, now)
+  // Histórico mínimo (sem texto): número que já apareceu antes não tem mais "1ª mensagem", e a pausa de 24 h
+  // do Leandro vale mesmo para quem nunca foi lead.
+  const hist = await readHistory(db, phone)
+  const isFirst = ctx.isFirst && !hist
+  const real = asConv(conv)
+  const pauseOnly = !real && hist?.paused_until ? { phone, paused_until: hist.paused_until } : null
   const store = createMemoryStore()
   const cfg = coreConfig(s) as any
   const d = decide({
-    phone, conv: asConv(conv), isOtherFunnel: ctx.otherFunnel, firstInboundText: ctx.isFirst ? ev.text : null,
+    phone, isGroup: ev.isGroup, isBroadcast: ev.isBroadcast, conv: real ?? pauseOnly, isOtherFunnel: ctx.otherFunnel, firstInboundText: isFirst ? ev.text : null,
     formLeads: ctx.formLeads, lastOwnerMessageAt: ctx.lastOwnerMessageAt, now,
     denylist: cfg.denylist, formWindowH: cfg.formLeadsWindowH, pauseHours: cfg.pauseHours,
   })
   if (!d.respond) {
     store.ignored(phone, d.reason, now); await flush(db, store)
+    // Desconhecido sem critério: guarda só "já apareceu" (sem texto) para a 1ª mensagem poder envelhecer.
+    if (d.reason === 'sem_criterio_de_entrada' && !real && !hist) await writeHistory(db, phone, {}, now)
     return { action: 'ignorado' as const, reason: d.reason as string }
   }
-  const { error } = await db.rpc('v247_push_pending', { p_phone: phone, p_lead: null, p_msg: { text: ev.text, type: ev.type || 'text', name: ev.name || '', t: now, first: ctx.isFirst } })
+  const { error } = await db.rpc('v247_push_pending', { p_phone: phone, p_lead: null, p_msg: { text: ev.text, type: ev.type || 'text', name: ev.name || '', t: now, first: isFirst } })
   if (error) throw new Error('v247_fila_falhou:' + (error.message || error.code))
   return { action: 'enfileirado' as const, eligible: d.eligible as string }
 }
 
 /** Mensagem que o dono enviou: #agente marca a conversa; digitação humana pausa 24 h. */
-export async function onOwnerMessage(db: StoreDb, ev: { phone: string; text: string; now?: number }, over: Deps = {}) {
+export async function onOwnerMessage(db: StoreDb, ev: { phone: string; text: string; now?: number; isGroup?: boolean; isBroadcast?: boolean }, over: Deps = {}) {
   const s = await loadSettings(db)
   if (!s.enabled) return { action: 'desligado' as const }
+  if (ev.isGroup || ev.isBroadcast) return { action: 'ignorado' as const } // grupo/lista: nada é lido nem gravado
   const now = ev.now ?? over.now ?? Date.now()
   const phone = digits(ev.phone)
   const { data: ours } = await db.from('vendedor247_outbox').select('id')
     .eq('phone_last4', last4(phone)).eq('sent', true).eq('text', ev.text)
     .gte('at', new Date(now - 15 * 60e3).toISOString()).limit(1)
   if (ours?.length) return { action: 'eco_do_agente' as const } // foi o próprio agente, não o Leandro
-  const store = createMemoryStore(await loadConvs(db, [phone]))
+  const convs = await loadConvs(db, [phone])
+  const store = createMemoryStore(convs)
   const agent = build(db, s, store, over).forPhone(phone)
   let r: unknown
   if (/#agente\b/i.test(ev.text)) r = { action: 'marcado', ...agent.mark(phone, now) }
-  else r = { action: agent.ownerTyped(phone, now) ? 'pausado_24h' : 'sem_conversa' }
+  else if (agent.ownerTyped(phone, now)) r = { action: 'pausado_24h' }
+  else {
+    // Número que ainda não é conversa do agente (família, amigo, lead futuro): o Leandro respondeu à mão, então a
+    // pausa de 24 h vale igual. Guarda só um marcador pseudonimizado — NUNCA o texto que ele escreveu.
+    await writeHistory(db, phone, { paused_until: now + coreConfig(s).pauseHours * HOUR }, now)
+    r = { action: 'pausado_24h_sem_conversa' }
+  }
   await flush(db, store)
   return r as { action: string }
 }

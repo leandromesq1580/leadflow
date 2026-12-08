@@ -8,6 +8,8 @@ export type Conv = Record<string, any> & { phone: string }
 
 export type StoreDb = { from: (table: string) => any; rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: any; error: any }> }
 
+import { createHash } from 'node:crypto'
+
 const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '')
 export const last4 = (p: unknown) => digits(p).slice(-4)
 
@@ -66,4 +68,29 @@ export async function flush(db: StoreDb, store: MemoryStore): Promise<void> {
   const ob = store._outbox()
   if (ob.length) await db.from('vendedor247_outbox').insert(ob)
   store._clear()
+}
+
+// ---------- histórico mínimo de números que NÃO são conversa do agente ----------
+// Por que existe: "1ª mensagem" e "o Leandro já respondeu" precisam de memória sobre números desconhecidos
+// (família, amigos), mas essa memória não pode guardar conteúdo. Cada número vira UMA linha com chave
+// pseudonimizada (hash), sem texto e sem o telefone: só "quando apareceu pela 1ª vez" e "pausado até".
+// Fica em vendedor247_conversations com status 'historico' (o cron só lê 'ativo'/'agendado', então nunca a vê).
+export type History = { kind: 'historico'; first_seen_at: number; paused_until?: number | null }
+export const historyKey = (phone: unknown) => 'hist:' + createHash('sha256').update('v247|' + digits(phone)).digest('hex').slice(0, 40)
+
+export async function readHistory(db: StoreDb, phone: string): Promise<History | null> {
+  const { data, error } = await db.from('vendedor247_conversations').select('data').eq('phone', historyKey(phone)).maybeSingle()
+  if (error) throw new Error('v247_historico_leitura:' + (error.message || error.code))
+  const d = data?.data
+  return d && d.kind === 'historico' ? (d as History) : null
+}
+
+export async function writeHistory(db: StoreDb, phone: string, patch: { paused_until?: number | null }, now: number): Promise<void> {
+  const cur = await readHistory(db, phone)
+  const next: History = { kind: 'historico', first_seen_at: cur?.first_seen_at ?? now, paused_until: cur?.paused_until ?? null, ...patch }
+  const { error } = await db.from('vendedor247_conversations').upsert([{
+    phone: historyKey(phone), status: 'historico', data: next,
+    paused_until: next.paused_until ? new Date(next.paused_until).toISOString() : null, updated_at: new Date(now).toISOString(),
+  }], { onConflict: 'phone' })
+  if (error) throw new Error('v247_historico_gravacao:' + (error.message || error.code))
 }

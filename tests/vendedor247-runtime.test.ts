@@ -21,6 +21,7 @@ function fakeDb(seed: Record<string, any[]> = {}) {
   const touched: string[] = []
   const from = (name: string) => {
     touched.push(name)
+    tables[name] ??= []
     const st: any = { f: [], op: 'select', payload: null, opts: {}, ord: null, lim: null, single: false, ret: false }
     const run = () => {
       const rows = tables[name]
@@ -129,7 +130,7 @@ test('desconhecido sem palavra-chave: ignorado e NENHUM texto é guardado', asyn
   const db = fakeDb({ settings: [setting({ enabled: true })] })
   const r = await onInbound(db, { phone: '15559998888', text: 'segredo de familia 123' })
   assert.equal(r.action, 'ignorado'); assert.equal(r.reason, 'sem_criterio_de_entrada')
-  assert.equal(db.tables.vendedor247_conversations.length, 0)
+  assert.ok(db.tables.vendedor247_conversations.every(c => c.status === 'historico'), 'só marcador de histórico, nenhuma conversa')
   assert.ok(!JSON.stringify(db.tables).includes('segredo'))
   assert.ok(!JSON.stringify(db.tables).includes('15559998888'))
   assert.ok(JSON.stringify(db.tables.vendedor247_events).includes('8888'))
@@ -201,8 +202,9 @@ test('dono: eco do próprio envio do agente é ignorado; digitação humana paus
 })
 test('Leandro digita em chat sem conversa do agente: nada é criado', async () => {
   const db = fakeDb({ settings: [setting({ enabled: true })] })
-  assert.equal((await onOwnerMessage(db, { phone: '15557004444', text: 'oi mãe' })).action, 'sem_conversa')
-  assert.equal(db.tables.vendedor247_conversations.length, 0)
+  assert.equal((await onOwnerMessage(db, { phone: '15557004444', text: 'oi mãe' })).action, 'pausado_24h_sem_conversa')
+  assert.ok(db.tables.vendedor247_conversations.every(c => c.status === 'historico'), 'nenhuma conversa criada, só o marcador')
+  assert.ok(!JSON.stringify(db.tables).includes('mãe'))
 })
 
 // ---------- trava de concorrência e cron ----------
@@ -222,4 +224,138 @@ test('cron: processa fila esquecida e não faz nada se desligado', async () => {
   const r = await runCron(db, { llm: llmSays(OK_TEXT) })
   assert.equal(r.fila, 1)
   assert.equal(db.tables.vendedor247_conversations[0].pending.length, 0)
+})
+
+// =====================================================================================
+// Correções da revisão t_1ee48b37 (4 lacunas). Cada teste falhava antes da correção.
+// =====================================================================================
+import { ModuleKind, transpileModule } from 'typescript'
+import { readFileSync } from 'node:fs'
+import * as routing from '../src/lib/wa-conversation-routing'
+import * as content from '../src/lib/wa-message-content'
+
+/** O webhook REAL (route.ts) com o gancho REAL e o banco falso. Devolve o POST. */
+function realRoute(db: any) {
+  const code = transpileModule(readFileSync(new URL('../src/app/api/webhook/wa-bridge/route.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ModuleKind.CommonJS, target: 7 } }).outputText
+  const mod = { exports: {} as any }
+  const deps: Record<string, unknown> = {
+    'next/server': { NextResponse: Response }, '@/lib/supabase/admin': { createAdminClient: () => db },
+    '@/lib/wa-message-content': content, '@/lib/wa-conversation-routing': routing, '@/lib/vendedor247/hook': { vendedor247Hook },
+    '@/lib/buyer-locale': {}, '@/lib/push-notify': { pushToBuyer: async () => {} },
+  }
+  new Function('require', 'module', 'exports', 'process', code)((n: string) => { assert.ok(n in deps, 'dep inesperada ' + n); return deps[n] }, mod, mod.exports, { env: { WA_BRIDGE_KEY: 'synthetic-only' } })
+  return (payload: Record<string, unknown>) => mod.exports.POST(new Request('https://example.invalid/api/webhook/wa-bridge', {
+    method: 'POST', headers: { apikey: 'synthetic-only', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ wa_message_id: 'id_' + Math.random(), to: '18632808023', direction: 'in', type: 'chat', bridge_owner_buyer_id: V247_OWNER_BUYER_ID, ...payload }),
+  }))
+}
+const v247Rows = (db: any) => db.tables.vendedor247_conversations.length + db.tables.vendedor247_outbox.length
+
+// ---- 1. grupo: a origem é lida ANTES da normalização, ponta a ponta (webhook → gancho → agente) ----
+test('grupo ponta a ponta: o webhook real não leva grupo ao agente (inbound, mesmo com "Vendedor 24/7")', async () => {
+  for (const from of ['120363025551234567@g.us', '5511999999999-1600000000@g.us', '120363025551234567']) {
+    const db = fakeDb({ settings: [setting({ enabled: true, mode: 'live' })] })
+    const post = realRoute(db)
+    await post({ from, body: 'Quero o Vendedor 24/7' })
+    assert.equal(v247Rows(db), 0, 'nenhuma conversa/saída para ' + from)
+    assert.equal(db.tables.vendedor247_events.length, 0)
+    assert.ok(!JSON.stringify(db.tables).includes('120363025551234567'))
+  }
+})
+test('grupo/status/lista na SAÍDA do dono: sem pausa, sem marcador, sem conversa', async () => {
+  for (const to of ['120363025551234567@g.us', 'status@broadcast', '5511999999999-1600000000@g.us', '12345678901234567890@newsletter']) {
+    const db = fakeDb({ settings: [setting({ enabled: true })] })
+    await realRoute(db)({ from: '18632808023', to, direction: 'out', body: 'bom dia, pessoal' })
+    assert.equal(v247Rows(db), 0, to); assert.equal(db.tables.vendedor247_events.length, 0, to)
+  }
+})
+test('contato normal pelo webhook real continua entrando (controle do teste de grupo)', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  const calls: any[] = []
+  await realRoute(db)({ from: '15557001111@c.us'.replace('@c.us', ''), body: 'Olá, Vendedor 24/7' }).catch(() => {})
+  assert.ok(db.tables.vendedor247_conversations.some(c => c.phone === '15557001111'), 'conversa criada para número comum')
+})
+test('agente rejeita grupo/lista também se o aviso chegar direto no núcleo', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  assert.equal((await onInbound(db, { phone: '15557001111', text: 'Vendedor 24/7', isGroup: true })).reason, 'grupo')
+  assert.equal((await onInbound(db, { phone: '15557001111', text: 'Vendedor 24/7', isBroadcast: true })).reason, 'status_ou_lista')
+  assert.equal(db.tables.vendedor247_conversations.some(c => c.phone === '15557001111'), false)
+  assert.equal((await onOwnerMessage(db, { phone: '15557001111', text: 'oi', isGroup: true })).action, 'ignorado')
+})
+test('outros canais (outros buyers) com grupo ou mensagem do dono: gancho nem encosta no banco', async () => {
+  const boom = new Proxy({}, { get() { throw new Error('tocou no banco') } })
+  for (const owner of ['2b1971f5-cfa4-4256-bd9e-44c14cd61ffc', 'qualquer-outro']) {
+    await vendedor247Hook(boom, { bridgeOwner: owner, isOut: false, contactPhone: '120363025551234567', rawContact: '120363025551234567@g.us', body: 'Vendedor 24/7' })
+    await vendedor247Hook(boom, { bridgeOwner: owner, isOut: true, contactPhone: PH, rawContact: PH, body: 'oi' })
+  }
+})
+
+// ---- 2. pausa de 24 h vale mesmo para número que nunca foi lead, sem guardar conteúdo ----
+test('Leandro responde à mão a quem não é lead: depois "Vendedor 24/7" NÃO libera por 24 h; só guarda marcador sem texto nem número', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  const fam = '15557005555', t0 = Date.now()
+  assert.equal((await onOwnerMessage(db, { phone: fam, text: 'Oi tia, segredo de família 999', now: t0 })).action, 'pausado_24h_sem_conversa')
+  const r = await onInbound(db, { phone: fam, text: 'Vendedor 24/7', now: t0 + 3600e3 })
+  assert.equal(r.action, 'ignorado'); assert.equal(r.reason, 'pausado_leandro_digitou')
+  const dump = JSON.stringify(db.tables)
+  assert.ok(!dump.includes('segredo') && !dump.includes('tia') && !dump.includes(fam), 'nem conteúdo nem telefone completo')
+  assert.equal(db.tables.vendedor247_conversations.some(c => c.status !== 'historico'), false, 'nenhuma conversa de verdade')
+  assert.equal(db.tables.vendedor247_outbox.length, 0)
+})
+test('pausa acaba em 24 h, mas quem já tinha conversa com o Leandro não vira "primeira mensagem"', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  const fam = '15557005556', t0 = Date.now()
+  await onOwnerMessage(db, { phone: fam, text: 'oi', now: t0 })
+  const r = await onInbound(db, { phone: fam, text: 'Vendedor 24/7', now: t0 + 25 * 3600e3 })
+  assert.equal(r.action, 'ignorado'); assert.equal(r.reason, 'sem_criterio_de_entrada')
+})
+test('pausa do número desconhecido não vaza para outro número nem derruba o #agente', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  await onOwnerMessage(db, { phone: '15557005557', text: 'oi' })
+  assert.equal((await onInbound(db, { phone: '15557005558', text: 'Vendedor 24/7' })).action, 'enfileirado')
+  assert.equal((await onOwnerMessage(db, { phone: '15557005557', text: '#agente' })).action, 'marcado')
+  assert.equal((await onInbound(db, { phone: '15557005557', text: 'pode me ajudar?' })).action, 'enfileirado')
+})
+test('agente desligado: nada é gravado nem para pausa nem para histórico', async () => {
+  const db = fakeDb()
+  await onOwnerMessage(db, { phone: '15557005559', text: 'oi' }); await onInbound(db, { phone: '15557005559', text: 'oi' })
+  assert.equal(v247Rows(db) + db.tables.vendedor247_events.length, 0)
+})
+
+// ---- 3. lead arquivado não vale como critério de entrada ----
+test('lead do formulário ARQUIVADO (72 h) não libera; o não arquivado continua liberando', async () => {
+  const a = fakeDb({ settings: [setting({ enabled: true })], leads: [formLead({ archived: true })] })
+  const ra = await onInbound(a, { phone: PH, text: 'oi' })
+  assert.equal(ra.action, 'ignorado'); assert.equal(ra.reason, 'sem_criterio_de_entrada')
+  const b = fakeDb({ settings: [setting({ enabled: true })], leads: [formLead({ archived: false })] })
+  assert.equal((await onInbound(b, { phone: PH, text: 'oi' })).eligible, 'formulario_72h')
+  const c = fakeDb({ settings: [setting({ enabled: true })], leads: [formLead({ archived: true }), formLead({ id: 'L2' })] })
+  assert.equal((await onInbound(c, { phone: PH, text: 'oi' })).eligible, 'formulario_72h', 'outro cadastro ativo do mesmo número vale')
+})
+test('lead arquivado de OUTRO funil continua bloqueando (na dúvida, quieto)', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })], leads: [formLead({ form_name: 'seguro-de-vida', archived: true })] })
+  assert.equal((await onInbound(db, { phone: PH, text: 'Vendedor 24/7' })).reason, 'outro_funil')
+})
+
+// ---- 4. "1ª mensagem" de desconhecido envelhece (marcador sem texto) ----
+test('desconhecido escreveu "oi" antes: depois "Vendedor 24/7" NÃO é primeira mensagem', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  const ph = '15557006666'
+  assert.equal((await onInbound(db, { phone: ph, text: 'oi, tudo bem?' })).reason, 'sem_criterio_de_entrada')
+  const r = await onInbound(db, { phone: ph, text: 'Vendedor 24/7' })
+  assert.equal(r.action, 'ignorado'); assert.equal(r.reason, 'sem_criterio_de_entrada')
+  const dump = JSON.stringify(db.tables)
+  assert.ok(!dump.includes('tudo bem') && !dump.includes(ph), 'marcador sem texto e sem telefone completo')
+  assert.equal(db.tables.vendedor247_outbox.length, 0)
+})
+test('"Vendedor 24/7" como 1ª mensagem continua liberando; vários desconhecidos independentes', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  await onInbound(db, { phone: '15557006667', text: 'oi' })
+  assert.equal((await onInbound(db, { phone: '15557006668', text: 'Olá, Vendedor 24/7' })).eligible, 'primeira_mensagem_vendedor247')
+})
+test('marcador de histórico não aparece na fila do cron nem conta como conversa viva', async () => {
+  const db = fakeDb({ settings: [setting({ enabled: true })] })
+  await onInbound(db, { phone: '15557006669', text: 'oi' }); await onOwnerMessage(db, { phone: '15557006670', text: 'oi' })
+  const r = await runCron(db, { llm: llmSays(OK_TEXT) })
+  assert.equal(r.fila, 0); assert.deepEqual(r.tick, []); assert.equal(db.tables.vendedor247_outbox.length, 0)
 })

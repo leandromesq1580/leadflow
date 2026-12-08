@@ -121,3 +121,12 @@ test("agenda: agenda lotada = sem horario", async () => {
 test("config: modo teste e o padrao; live so com V247_MODE=live", () => {
   assert.equal(parseSettings({}).mode, "test"); assert.equal(parseSettings({ mode: "LIVE" }).mode, "test"); assert.equal(parseSettings({ mode: "live" }).mode, "live"); assert.equal(parseSettings({}).enabled, false); assert.equal(parseSettings({ enabled: true }).enabled, true)
 })
+
+// ---- classifyContact: a origem é lida do JID bruto, antes de virar só dígitos ----
+const { classifyContact } = require("../src/lib/vendedor247/core/phone")
+test("classifyContact: grupo, lista, status, canal e número impossível", () => {
+  for (const g of ["120363025551234567@g.us", "5511999999999-1600000000@g.us", "120363025551234567", "5511999999999-1600000000"]) assert.equal(classifyContact(g).isGroup, true, g)
+  for (const b of ["status@broadcast", "1555123@broadcast", "123456@newsletter"]) assert.equal(classifyContact(b).isBroadcast, true, b)
+  for (const ok of ["15551230001", "15551230001@c.us", "+1 (555) 123-0001", "5511987654321"]) { const c = classifyContact(ok); assert.equal(c.isGroup || c.isBroadcast || !c.valid, false, ok) }
+  assert.equal(classifyContact("").valid, false); assert.equal(classifyContact(null).valid, false)
+})

@@ -93,7 +93,13 @@ function googleCalendar(cfg, fetchImpl = fetch) {
     kind: "google",
     async busy(from, to) {
       const j = await api("https://www.googleapis.com/calendar/v3/freeBusy", { method: "POST", body: JSON.stringify({ timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), timeZone: ZONE, items: [{ id: cfg.calendarId }] }) })
-      return (j.calendars?.[cfg.calendarId]?.busy || []).map(b => ({ start: Date.parse(b.start), end: Date.parse(b.end) }))
+      // freeBusy responde 200 mesmo quando a agenda deu erro (notFound, sem permissão): busy vem vazio e
+      // parece "tudo livre". Sem a agenda na resposta ou com erros = erro, nunca horário livre.
+      const keys = Object.keys(j.calendars || {})
+      const c = j.calendars?.[cfg.calendarId] ?? (keys.length === 1 ? j.calendars[keys[0]] : undefined) // "primary" pode voltar com o e-mail como chave
+      if (!c) throw new Error("google_agenda_ausente")
+      if (Array.isArray(c.errors) && c.errors.length) throw new Error("google_agenda_erro_" + String(c.errors[0]?.reason || "desconhecido").replace(/[^a-zA-Z]/g, "").slice(0, 30))
+      return (c.busy || []).map(b => ({ start: Date.parse(b.start), end: Date.parse(b.end) }))
     },
     async create({ start, end, summary, description, attendeeEmail, requestId }) {
       const body = { summary, description, start: { dateTime: new Date(start).toISOString(), timeZone: ZONE }, end: { dateTime: new Date(end).toISOString(), timeZone: ZONE }, conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: "hangoutsMeet" } } } }
