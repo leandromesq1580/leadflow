@@ -367,6 +367,9 @@ const MODS = [
       {id:'1y8TDAl_Fokq6VD1a9Npi5iLz_X9NULua',t:'pdf',n:'DocuSign NLG'},
       {id:'docs/fg-w8-perguntas.html',t:'doc',n:'F&G: o que perguntar antes do W-8'},
       {id:'1W79kL_gKZP4ejgI7i7OyMjCJmbilVD9P',t:'pdf',n:'F&G: W-8 para cliente somente com passaporte'},
+      {id:'docs/pdf/foresters-guia-licenca-fraternal-ma.pdf',t:'pdf',inline:true,n:'Foresters: guia de preenchimento da Licença Fraternal (Massachusetts)',d:'Passo a passo para preencher as 5 páginas do formulário de licença de agente fraternal de Massachusetts, com pontos de atenção e checklist final. Leia antes de preencher o formulário oficial.'},
+      {id:'docs/pdf/ma-fraternal-agent-license-application.pdf',t:'pdf',inline:true,n:'Formulário oficial: licença de agente fraternal (Massachusetts)',d:'Formulário oficial de Massachusetts (5 páginas, em inglês). Use junto com o guia de preenchimento da Foresters e confirme a versão vigente antes de enviar.'},
+      {id:'docs/pdf/questionario-empresarial-seguro-vida.pdf',t:'pdf',inline:true,n:'WDT: questionário empresarial (seguro de vida e benefícios fiscais)',d:'Questionário para o cliente empresário preencher direto no PDF (ou imprimir). Serve de base para o CPA avaliar o seguro de vida e os benefícios fiscais da empresa. Não pedir Social Security nem dados bancários.'},
     ]]]},
 ];
 
@@ -516,6 +519,7 @@ function openModule(k, idx){ location.hash = 'm-'+k+'-'+(idx||0); }
 function playerHTML(l){
   if(l.id.startsWith('media/')) return `<video controls playsinline preload="metadata" poster="${l.poster||l.id.replace(/\.mp4$/,'.jpg')}" src="${l.id}" style="position:absolute;inset:0;width:100%;height:100%;background:#000"></video>`;
   if(isHttp(l.id)) return `<a class="cover" href="${l.id}" target="_blank" rel="noopener"><div class="pl">▶</div><b>${l.n}</b><small>Assistir no Google</small></a>`;
+  if(isLocalPdf(l.id)&&l.inline) return `<iframe src="${l.id}#view=FitH" title="${l.n}" style="background:#fff"></iframe>`;
   if(isLocalPdf(l.id)) return `<a class="cover" href="${l.id}" target="_blank" rel="noopener"><div class="pl">⤢</div><b>${l.n}</b><small>Abrir o PDF original da seguradora (inglês)</small></a>`;
   if(isDoc(l.id)) return `<iframe class="docframe" data-doc="${l.id}" title="${l.n}" style="background:#fff"></iframe>`;
   if(EMBED) return `<iframe src="${prev(l.id)}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
@@ -531,7 +535,7 @@ function renderModule(){
    <div class="crumb"><button onclick="goHome()">← Início</button><span>/</span><span>${m.n}</span></div>
    <div class="lay">
     <div>
-     <div class="player${isDoc(l.id)?' docp':''}">${playerHTML(l)}</div>
+     <div class="player${(isDoc(l.id)||(isLocalPdf(l.id)&&l.inline))?' docp':''}">${playerHTML(l)}</div>
      <div class="ltitle"><div><div class="k">${String(curIdx+1).padStart(2,'0')} / ${String(m.lessons.length).padStart(2,'0')} · ${TNAME[l.t]||''}</div><h1>${l.n}</h1></div>
       <div class="lact">
        <button class="chip-btn ${done[l.id]?'ok':''}" onclick="toggle('${l.id}')">${done[l.id]?'✓ Concluído':'○ Marcar como concluído'}</button>
