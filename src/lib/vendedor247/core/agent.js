@@ -1,9 +1,10 @@
 "use strict"
-const { decide } = require("./filter")
-const { classify, validateOutgoing, lang: detectLang, T, L } = require("./policy")
-const { SYSTEM_PROMPT } = require("./llm")
-const { offerSlots, formatSlot, zoneParts } = require("./calendar")
-const { bookedNotice, handoffNotice, confirmationText, reminderText } = require("./notify")
+import { decide } from "./filter"
+import { classify, validateOutgoing, lang as detectLang, T, L } from "./policy"
+import { SYSTEM_PROMPT, TimeBudgetError, isTimeBudget } from "./llm"
+import { chosenSlot, rejectsSlot } from "./choice"
+import { offerSlots, formatSlot, zoneParts } from "./calendar"
+import { bookedNotice, handoffNotice, confirmationText, reminderText, chatLink } from "./notify"
 
 const TIME_RE = /\b\d{1,2}\s?(?:h\d{0,2}|:\d{2}\s?(?:am|pm)?|\s?(?:am|pm))\b/gi
 const norm = s => s.toLowerCase().replace(/\s+/g, "")
@@ -21,6 +22,28 @@ function unofferedTime(text, slots) {
 }
 
 const HOUR = 3600e3
+const MIN_STEP_MS = 4000 // menos que isso de prazo: nao inicia nova chamada ao modelo (o turno volta para a fila)
+const EMAIL_RE = /[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/
+const RESCHEDULE_RE = /(remarc|reagend|cancel|mudar|trocar|outro (dia|hor)|reschedul|change|move|postpone|cambiar|otro (d[ií]a|horario))/i
+const ACK_RE = /^(muito |thanks |thank you |many )?(obrigad[oa]|valeu|thanks?|thank you|gracias|muchas gracias|ok|okay|beleza|blz|perfeito|combinado|show|great|perfect|top|certo|ta bom|tudo bem|sounds good|got it|entendido|genial|vale|dale|sim|yes|si)( (obrigad[oa]|thanks?|you|gracias))?$/
+const strip = x => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+/**
+ * Depois de agendar: mensagem so de e-mail / agradecimento / "ok" nao pede nada ao Leandro. Devolve { email } ou null.
+ * Qualquer pergunta, pedido de remarcar/cancelar ou texto maior segue para o modelo (que passa ao Leandro se preciso).
+ */
+function bookedAck(text) {
+  const t = String(text || "").trim()
+  if (!t || t.includes("?") || t.length > 160) return null
+  const email = (t.match(EMAIL_RE) || [])[0] || null
+  const rest = strip(t.replace(EMAIL_RE, " ")).replace(/[^a-z\s]/g, " ").trim()
+  const words = rest.split(/\s+/).filter(Boolean)
+  if (RESCHEDULE_RE.test(rest)) return null
+  if (email) return words.length <= 6 ? { email } : null
+  return words.length >= 1 && words.length <= 4 && ACK_RE.test(words.join(" ")) ? { email: null } : null
+}
+const leadTextOf = conv => conv.messages.filter(m => m.role === "lead").map(m => m.text).join("\n")
+const LANG_NAME = { pt: "português", en: "English", es: "español" }
+const problemsHint = (problems, l) => (problems.includes("idioma_errado") ? `, no idioma do lead (${LANG_NAME[l]})` : "")
 
 /**
  * deps = { cfg, store, llm, cal, send(phone,text,meta), notifyOwner(text), formLeads(): [], simulated?: bool }
@@ -61,16 +84,36 @@ function createAgent(deps) {
       return { ok: true }
     }
     if (call.name === "get_slots") {
+      // O modelo costuma chamar get_slots de novo depois que o lead escolheu. Se o horario escolhido pelo LEAD ainda esta
+      // livre e no futuro, a oferta anterior e mantida como esta (ids e escolha intactos); senao, nova oferta e escolha anulada.
+      const prev = (conv.offered_slots || []).find(s => s.id === conv.chosen_slot_id)
+      if (prev && prev.start > now && cal.kind !== "unavailable") {
+        let livre = false
+        try { livre = !(await cal.busy(prev.start - 1, prev.end + 1)).length } catch { livre = false }
+        if (livre) return { available: true, timezone: "ET", slots: conv.offered_slots.map(s => ({ slot_id: s.id, label: formatSlot(s.start, L(conv.lang)) })) }
+      }
       const r = await offerSlots(cal, cfg.calendar, now)
       if (!r.ok) { conv.agenda_status = r.reason; return { available: false, reason: r.reason, instruction: "Não cite horários. Pergunte o melhor dia e período; depois chame handoff com motivo agenda_indisponivel." } }
       conv.offered_slots = r.slots.map((s, i) => ({ id: "S" + (i + 1), ...s }))
+      conv.chosen_slot_id = null // horario escolhido nao esta mais livre: o lead precisa escolher de novo
       const l = L(conv.lang)
       return { available: true, timezone: "ET", slots: conv.offered_slots.map(s => ({ slot_id: s.id, label: formatSlot(s.start, l) })) }
     }
     if (call.name === "book_demo") {
       if (conv.booking) return { ok: false, error: "ja_agendado" }
-      const slot = (conv.offered_slots || []).find(s => s.id === a.slot_id)
+      // Modelos menores mandam "1" ou "s1" em vez de "S1": aceita so esse formato (id = "S" + posicao oferecida).
+      const wanted = /^s?\s*(\d)$/i.test(String(a.slot_id ?? "").trim()) ? "S" + String(a.slot_id).replace(/\D/g, "") : a.slot_id
+      const slot = (conv.offered_slots || []).find(s => s.id === wanted)
       if (!slot) return { ok: false, error: "slot_nao_foi_oferecido: chame get_slots" }
+      // Trava em codigo: so agenda o horario que o PROPRIO LEAD escolheu em mensagem dele (conv.chosen_slot_id e
+      // preenchido por chosenSlot() a partir do texto do lead, nunca pelo modelo). Sem escolha = nada e criado.
+      if (conv.chosen_slot_id !== slot.id) {
+        const motivo = conv.chosen_slot_id ? "slot_diferente_do_escolhido" : "lead_nao_escolheu_horario"
+        store.event("book_demo_recusado", { phone: conv.phone, motivo })
+        return conv.chosen_slot_id
+          ? { ok: false, error: motivo, slot_id_escolhido_pelo_lead: conv.chosen_slot_id }
+          : { ok: false, error: motivo, instruction: "O lead ainda não escolheu um horário. Não agende. Peça que ele escolha um dos horários oferecidos." }
+      }
       try {
         const clash = await cal.busy(slot.start - 1, slot.end + 1)
         if (clash.length) { conv.offered_slots = []; return { ok: false, error: "horario_ficou_ocupado: chame get_slots de novo" } }
@@ -94,34 +137,45 @@ function createAgent(deps) {
   }
   function contextBlock(conv, now) {
     const p = zoneParts(now)
-    return `\n\nContexto (dado do sistema):\n- Lead: ${conv.name || "nome desconhecido"}${conv.company ? ", empresa " + conv.company : ""}\n- Idioma detectado: ${conv.lang || "pt"}\n- Agora: ${p.mo}/${p.d} ${p.h}:${String(p.mi).padStart(2, "0")} ET\n- Primeira resposta: ${conv.messages.filter(m => m.role === "agent").length === 0 ? "sim (identifique-se como assistente de IA)" : "não"}\n- Demo já agendada: ${conv.booking ? "sim" : "não"}${conv.booking ? " (se pedir remarcar, chame handoff)" : ""}\n- Anotações: ${JSON.stringify(conv.notes)}`
+    return `\n\nContexto (dado do sistema):\n- Lead: ${conv.name || "nome desconhecido"}${conv.company ? ", empresa " + conv.company : ""}\n- Idioma do lead: ${({ en: "English", es: "español", pt: "português" })[conv.lang] || "português"} (responda nesse idioma)\n- Agora: ${p.mo}/${p.d} ${p.h}:${String(p.mi).padStart(2, "0")} ET\n- Primeira resposta: ${conv.messages.filter(m => m.role === "agent").length === 0 ? "sim (identifique-se como assistente de IA)" : "não"}\n- Demo já agendada: ${conv.booking ? "sim" : "não"}${conv.booking ? " (se pedir remarcar/cancelar ou perguntar algo que você não pode responder, chame handoff; se só agradecer, confirmar ou mandar e-mail, agradeça em 1 linha e encerre, SEM handoff)" : ""}\n- Anotações: ${JSON.stringify(conv.notes)}`
   }
 
   async function llmTurn(conv, now) {
     const first = conv.messages.filter(m => m.role === "agent").length === 0
     const messages = llmMessages(conv)
-    let corrections = 0
+    let corrections = 0, carry = ""
+    const expectedLang = L(conv.lang)
+    const leadText = leadTextOf(conv)
     for (let step = 0; step < 6; step++) {
-      const out = await llm.complete({ system: SYSTEM_PROMPT + contextBlock(conv, now), messages })
+      const deadline = typeof deps.deadline === "function" ? deps.deadline() : deps.deadline
+      if (Number.isFinite(deadline) && (deps.clock || Date.now)() + MIN_STEP_MS > deadline) throw new TimeBudgetError("turno")
+      const out = await llm.complete({ system: SYSTEM_PROMPT + contextBlock(conv, now), messages, deadline })
       if (out.toolCalls.length) {
         messages.push({ role: "assistant", content: out.content || null, tool_calls: out.toolCalls.map(c => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args) } })) })
+        let failed = false
         for (const c of out.toolCalls) {
           const res = await runTool(conv, c, now)
+          if (res.ok === false) failed = true
           store.event("ferramenta", { phone: conv.phone, nome: c.name, ok: res.ok ?? res.available })
           messages.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(res) })
         }
         if (conv.booking && !conv.booking_notified) return { booked: true }
         if (conv.pending_handoff) return { handoff: conv.pending_handoff, text: out.content }
+        // Texto escrito JUNTO da ferramenta nao se perde: vira reserva, usada so se a resposta final vier vazia
+        // (nunca duplica). Se alguma ferramenta falhou, o texto pode descrever uma acao que nao aconteceu: descarta.
+        const t = (out.content || "").trim()
+        carry = t && !failed ? t : ""
         continue
       }
-      const text = (out.content || "").trim()
-      const v = validateOutgoing(text, { first })
+      const text = (out.content || "").trim() || carry
+      carry = ""
+      const v = validateOutgoing(text, { first, expectedLang, leadText })
       if (!v.ok || unofferedTime(text, conv.offered_slots)) {
         if (unofferedTime(text, conv.offered_slots)) v.problems.push("horario_nao_oferecido")
         store.event("resposta_bloqueada", { phone: conv.phone, problems: v.problems })
         if (corrections++ >= 1) return { blocked: v.problems }
         messages.push({ role: "assistant", content: text })
-        messages.push({ role: "user", content: `[sistema] Resposta recusada (${v.problems.join(", ")}). Reescreva em até 3 linhas, sem preço, sem links, sem garantia, só horários vindos de get_slots${first ? ", identificando-se como assistente de IA" : ""}.` })
+        messages.push({ role: "user", content: `[sistema] Resposta recusada (${v.problems.join(", ")}). Reescreva em até 3 linhas${problemsHint(v.problems, expectedLang)}, sem preço, sem links, sem garantia, só horários vindos de get_slots${first ? ", identificando-se como assistente de IA" : ""}.` })
         continue
       }
       return { text }
@@ -149,7 +203,13 @@ function createAgent(deps) {
     const text = String(msg.text || "").trim()
     rec(conv, "lead", text || `[${msg.type || "midia"}]`, now)
     conv.last_lead_at = now
-    const l = detectLang(text); if (l) conv.lang = l; else conv.lang = conv.lang || "pt"
+    const l = detectLang(text, conv.lang); if (l) conv.lang = l; else conv.lang = conv.lang || "pt"
+    if (conv.offered_slots?.length && !conv.booking) {
+      // Escolha do horario: so o texto do lead conta. Mensagem que nega ("nao", "nenhum") desfaz a escolha anterior.
+      const pick = chosenSlot(text, conv.offered_slots)
+      if (pick) conv.chosen_slot_id = pick.id
+      else if (rejectsSlot(text)) conv.chosen_slot_id = null
+    }
     if (conv.status === "sem_resposta") conv.status = "ativo"
     const done = r => { store.saveConv(conv); return r }
 
@@ -169,9 +229,23 @@ function createAgent(deps) {
     if (c.action === "price") { conv.price_asks++; await say(conv, T.price[L(conv.lang)], now, { tipo: "preco_padrao" }); return done({ action: "resposta_padrao", tipo: "preco" }) }
     if (c.action === "media") { await say(conv, T.media[L(conv.lang)], now, { tipo: "midia" }); return done({ action: "resposta_padrao", tipo: "midia" }) }
 
+    if (conv.booking) {
+      const ack = bookedAck(text)
+      if (ack) {
+        if (ack.email && !conv.notes.email) {
+          conv.notes.email = ack.email.slice(0, 120)
+          await deps.notifyOwner(`${sim ? "[SIMULADO] " : ""}E-mail de ${conv.notes.nome || conv.name || "Lead sem nome"} (demo ${formatSlot(conv.booking.start, "pt")}): ${conv.notes.email}\nConversa: ${chatLink(conv.phone)}`)
+        }
+        if (!conv.booked_ack_sent) { conv.booked_ack_sent = true; await say(conv, T.bookedThanks[L(conv.lang)], now, { tipo: "agradecimento_pos_agenda" }) }
+        store.event("ack_pos_agendamento", { phone, email: !!ack.email })
+        return done({ action: "resposta_padrao", tipo: "pos_agendamento" })
+      }
+    }
+
     let r
     try { r = await llmTurn(conv, now) }
     catch (e) {
+      if (isTimeBudget(e)) throw e // sem tempo: nada foi enviado nem gravado; quem chamou devolve a mensagem para a fila
       store.event("erro_ia", { phone, erro: e.message })
       await handoff(conv, now, "ia_indisponivel", "A IA falhou (" + e.message + "); responda você.", { tellLead: false })
       return done({ action: "passado", motivo: "ia_indisponivel" })
@@ -184,7 +258,7 @@ function createAgent(deps) {
       return done({ action: "agendado" })
     }
     if (r.handoff) {
-      const textOk = r.text && validateOutgoing(r.text, {}).ok && !unofferedTime(r.text, conv.offered_slots)
+      const textOk = r.text && validateOutgoing(r.text, { expectedLang: L(conv.lang), leadText: leadTextOf(conv) }).ok && !unofferedTime(r.text, conv.offered_slots)
       if (textOk) await say(conv, r.text, now, { tipo: "msg_antes_da_passagem" })
       await handoff(conv, now, r.handoff.motivo, r.handoff.resumo, { tellLead: !textOk })
       return done({ action: "passado", motivo: r.handoff.motivo })
@@ -203,6 +277,7 @@ function createAgent(deps) {
     const p = zoneParts(now)
     const quiet = p.h < 9 || p.h >= 20 // nao escreve de madrugada (ET)
     for (const conv of store.listConvs()) {
+      if (deps.shouldStop && deps.shouldStop()) { out.push({ phone: "", action: "adiado_por_tempo" }); break } // o resto fica para o proximo minuto
       const l = L(conv.lang)
       if (conv.status === "ativo") {
         const lastAgent = [...conv.messages].reverse().find(m => m.role === "agent")
@@ -254,4 +329,4 @@ function createAgent(deps) {
 
   return { handleInbound, tick, ownerTyped, mark }
 }
-module.exports = { createAgent, unofferedTime }
+export { createAgent, unofferedTime }

@@ -17,14 +17,38 @@ import { createMemoryStore, loadConvs, flush, last4, readHistory, writeHistory, 
 // Núcleo (JS, testado com 12 conversas simuladas).
 import { createAgent } from './core/agent.js'
 import { decide } from './core/filter.js'
-import { openaiLLM } from './core/llm.js'
+import { openaiLLM, isTimeBudget } from './core/llm.js'
 import { makeCalendar, fakeCalendar } from './core/calendar.js'
 import { samePhone } from './core/phone.js'
 
 const HOUR = 3600e3
 const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '')
 
-export type Deps = { llm?: any; cal?: any; send?: (phone: string, text: string) => Promise<boolean>; now?: number }
+// ---------- orçamento de tempo ----------
+// Rotas têm maxDuration = 120 s. Nada aqui passa de ~95 s: o turno que não couber VOLTA para a fila (nada enviado, nada perdido)
+// e o resto do cron fica para o próximo minuto.
+export const V247_RUN_BUDGET_MS = 90_000 // cron: prazo total de uma execução
+export const V247_TURN_BUDGET_MS = 60_000 // um turno (1 telefone) nunca passa disso
+export const V247_TICK_RESERVE_MS = 15_000 // sobra para follow-ups/lembretes depois da fila
+export const V247_MIN_TURN_MS = 20_000 // com menos que isso de prazo, nem começa um turno novo
+export const V247_TICK_STOP_MS = 8_000 // follow-ups: não manda mais nada com menos que isso
+
+export type LlmLike = { complete: (a: { system: string; messages: unknown[]; deadline?: number }) => Promise<{ content: string; toolCalls: { id: string; name: string; args: Record<string, unknown> }[] }> }
+export type Deps = {
+  llm?: LlmLike; cal?: unknown; send?: (phone: string, text: string) => Promise<boolean>; now?: number
+  /** Relógio de PAREDE (ms) para prazos; padrão Date.now. Injetável nos testes. */
+  clock?: () => number
+  /** Prazo ABSOLUTO (relógio de parede) para o que for processado; padrão = agora + V247_TURN_BUDGET_MS. */
+  deadline?: number
+  /** Só runCron: duração total do orçamento (padrão V247_RUN_BUDGET_MS). */
+  budgetMs?: number
+}
+type FormLead = { whatsapp: string; recebido: string; nome: string | null; empresa: string }
+type LeadRow = { form_name: string | null; created_at: string; name: string | null; archived: boolean | null }
+type BuyerRow = { phone: string | null; whatsapp: string | null }
+type OutRow = { body: string; sent_at: string }
+type Pending = { text: string; type?: string; name?: string; t: number; first?: boolean }
+type BridgeDb = Parameters<typeof getBridgeForBuyer>[0]
 
 export async function loadSettings(db: StoreDb): Promise<V247Settings> {
   const { data } = await db.from('settings').select('value').eq('key', V247_SETTINGS_KEY).maybeSingle()
@@ -34,16 +58,16 @@ export async function loadSettings(db: StoreDb): Promise<V247Settings> {
 const isReal = (s: V247Settings, phone: string) => s.mode === 'live' || s.allowlist.some(a => samePhone(a, phone))
 
 /** Monta o agente com envio/aviso/agenda coerentes com o modo. */
-function build(db: StoreDb, s: V247Settings, store: MemoryStore, over: Deps = {}) {
-  const cfg = coreConfig(s) as any
-  const send = async (phone: string, text: string, meta: Record<string, any> = {}) => {
+function build(db: StoreDb, s: V247Settings, store: MemoryStore, over: Deps = {}, deadline?: number) {
+  const cfg = coreConfig(s)
+  const send = async (phone: string, text: string, meta: { tipo?: string } = {}) => {
     const real = isReal(s, phone)
     const base = { phone_last4: last4(phone), kind: 'lead' as const, mode: s.mode, tipo: meta.tipo, chars: text.length, text }
     if (!real) { store.outboxPush({ ...base, sent: false }); return }
     let ok = false
     if (over.send) ok = await over.send(phone, text)
     else {
-      const bridge = await getBridgeForBuyer(db as any, V247_OWNER_BUYER_ID)
+      const bridge = await getBridgeForBuyer(db as unknown as BridgeDb, V247_OWNER_BUYER_ID)
       if (!bridge) throw new Error('v247_sem_bridge_do_dono')
       ok = await sendWhatsApp(phone, text, bridge, { noFallback: true, noReplay: true })
     }
@@ -63,10 +87,13 @@ function build(db: StoreDb, s: V247Settings, store: MemoryStore, over: Deps = {}
     const real = isReal(s, phone)
     const cal = over.cal ?? (real ? makeCalendar(cfg.calendar) : fakeCalendar([]))
     const llm = over.llm ?? openaiLLM(cfg.llm)
-    return createAgent({ cfg, store, llm, cal, send, notifyOwner, formLeads: () => formLeadsBuf, simulated: !real })
+    return createAgent({ cfg, store, llm, cal, send, notifyOwner, formLeads: () => formLeadsBuf, simulated: !real, deadline, clock: over.clock, shouldStop })
   }
-  let formLeadsBuf: any[] = []
-  return { cfg, forPhone, notifyOwner: async (t: string, phone: string) => { current = phone; await notifyOwner(t) }, setFormLeads: (l: any[]) => { formLeadsBuf = l } }
+  let formLeadsBuf: FormLead[] = []
+  const clock = over.clock ?? Date.now
+  // follow-ups/lembretes: não começa mais um envio perto do fim do prazo da execução
+  const shouldStop = () => deadline !== undefined && deadline - clock() < V247_TICK_STOP_MS
+  return { cfg, forPhone, notifyOwner: async (t: string, phone: string) => { current = phone; await notifyOwner(t) }, setFormLeads: (l: FormLead[]) => { formLeadsBuf = l } }
 }
 
 // ---------- contexto de uma mensagem (só leituras) ----------
@@ -80,24 +107,25 @@ async function messageContext(db: StoreDb, phone: string, now: number) {
     .in('phone_digits', variants).limit(50)
   // Lead ARQUIVADO não vale como critério de entrada (ex.: cadastro de teste). Arquivado de OUTRO funil continua
   // contando como "outro funil" abaixo: na dúvida, o agente fica quieto.
-  const formLeads = (leads || []).filter((l: any) => l.form_name === SITE_LEAD_FORM && l.created_at >= since && !l.archived)
-    .map((l: any) => ({ whatsapp: phone, recebido: l.created_at, nome: l.name, empresa: '' }))
-  let otherFunnel = (leads || []).some((l: any) => l.form_name !== SITE_LEAD_FORM)
+  const formLeads: FormLead[] = (leads || []).filter((l: LeadRow) => l.form_name === SITE_LEAD_FORM && l.created_at >= since && !l.archived)
+    
+    .map((l: LeadRow) => ({ whatsapp: phone, recebido: l.created_at, nome: l.name, empresa: '' }))
+  let otherFunnel = (leads || []).some((l: LeadRow) => l.form_name !== SITE_LEAD_FORM)
   if (!otherFunnel) { // cliente cadastrado também é "outro funil"
     const { data: buyers } = await db.from('buyers').select('phone, whatsapp').eq('is_active', true)
     const p10 = digits(phone).slice(-10)
-    otherFunnel = (buyers || []).some((b: any) => p10.length === 10 && [b.phone, b.whatsapp].some(x => digits(x).slice(-10) === p10))
+    otherFunnel = (buyers || []).some((b: BuyerRow) => p10.length === 10 && [b.phone, b.whatsapp].some(x => digits(x).slice(-10) === p10))
   }
   if (formLeads.length) otherFunnel = false // veio pelo formulário do Vendedor 24/7: é o nosso funil
 
   // Mensagens que o próprio agente enviou aparecem como "out" — não contam como o Leandro digitando.
   const { data: ours } = await db.from('vendedor247_outbox').select('text')
     .eq('phone_last4', last4(phone)).eq('sent', true).gte('at', new Date(now - 48 * HOUR).toISOString())
-  const ourTexts = new Set((ours || []).map((o: any) => o.text))
+  const ourTexts = new Set<string>((ours || []).map((o: { text: string }) => o.text))
   const { data: outs } = await db.from('whatsapp_messages').select('body, sent_at')
     .eq('buyer_id', V247_OWNER_BUYER_ID).eq('direction', 'out').in('to_phone', stored)
     .gte('sent_at', new Date(now - 24 * HOUR).toISOString()).order('sent_at', { ascending: false }).limit(25)
-  const human = (outs || []).find((m: any) => !ourTexts.has(m.body))
+  const human = (outs || []).find((m: OutRow) => !ourTexts.has(m.body))
   const lastOwnerMessageAt = human ? Date.parse(human.sent_at) : null
 
   const { count } = await db.from('whatsapp_messages').select('id', { count: 'exact', head: true })
@@ -126,7 +154,7 @@ export async function onInbound(db: StoreDb, ev: InboundEvent, over: Deps = {}) 
   const real = asConv(conv)
   const pauseOnly = !real && hist?.paused_until ? { phone, paused_until: hist.paused_until } : null
   const store = createMemoryStore()
-  const cfg = coreConfig(s) as any
+  const cfg = coreConfig(s)
   const d = decide({
     phone, isGroup: ev.isGroup, isBroadcast: ev.isBroadcast, conv: real ?? pauseOnly, isOtherFunnel: ctx.otherFunnel, firstInboundText: isFirst ? ev.text : null,
     formLeads: ctx.formLeads, lastOwnerMessageAt: ctx.lastOwnerMessageAt, now,
@@ -172,27 +200,41 @@ export async function onOwnerMessage(db: StoreDb, ev: { phone: string; text: str
 
 // ---------- processamento (debounce / cron) ----------
 
-/** Responde à fila de UM telefone. Trava para nunca haver duas respostas ao mesmo tempo. */
+/**
+ * Responde à fila de UM telefone. Trava para nunca haver duas respostas ao mesmo tempo.
+ * Prazo: `over.deadline` (ou agora + V247_TURN_BUDGET_MS). Turno que não cabe no prazo NÃO envia nada e devolve as
+ * mensagens à fila (o cron do próximo minuto retoma): nada se perde e nada sai duplicado.
+ */
 export async function processPhone(db: StoreDb, phone: string, over: Deps = {}) {
   const s = await loadSettings(db)
   if (!s.enabled) return { action: 'desligado' }
   phone = digits(phone)
   const now = over.now ?? Date.now()
+  const clock = over.clock ?? Date.now
+  const deadline = over.deadline ?? clock() + V247_TURN_BUDGET_MS
   const iso = (t: number) => new Date(t).toISOString()
+  if (deadline - clock() < V247_MIN_TURN_MS) return { action: 'adiado_por_tempo' } // fila intocada
   const { data: got } = await db.from('vendedor247_conversations')
     .update({ locked_until: iso(now + 120e3) }).eq('phone', phone)
     .or(`locked_until.is.null,locked_until.lt.${iso(now)}`).select('phone')
   if (!got?.length) return { action: 'ocupado' }
-  const out: any[] = []
+  const out: unknown[] = []
   try {
     for (let i = 0; i < 3; i++) {
+      if (i > 0 && deadline - clock() < V247_MIN_TURN_MS) {
+        // Sem tempo para outro turno: se ainda há fila, ela fica intacta para o próximo minuto.
+        const { data: left } = await db.from('vendedor247_conversations').select('pending_since').eq('phone', phone).maybeSingle()
+        if (left?.pending_since) out.push({ action: 'adiado_por_tempo' })
+        break
+      }
       const { data: taken, error } = await db.rpc('v247_take_pending', { p_phone: phone })
       if (error) throw new Error('v247_fila_falhou:' + (error.message || error.code))
-      const msgs: any[] = taken || []
+      const msgs: Pending[] = taken || []
       if (!msgs.length) break
+      const turnDeadline = Math.min(deadline, clock() + V247_TURN_BUDGET_MS)
       const ctx = await messageContext(db, phone, now)
       const store = createMemoryStore(await loadConvs(db, [phone]))
-      const b = build(db, s, store, over)
+      const b = build(db, s, store, over, turnDeadline)
       b.setFormLeads(ctx.formLeads)
       const agent = b.forPhone(phone)
       try {
@@ -202,6 +244,23 @@ export async function processPhone(db: StoreDb, phone: string, over: Deps = {}) 
           lastOwnerMessageAt: ctx.lastOwnerMessageAt, now,
         }))
       } catch (e) {
+        if (isTimeBudget(e)) {
+          // Não coube no prazo: nada foi enviado (o modelo é chamado antes de qualquer envio). Devolve as mensagens à fila.
+          store._clear() // descarta eventos/alterações deste turno incompleto
+          try {
+            for (const m of msgs) {
+              const { error: pe } = await db.rpc('v247_push_pending', { p_phone: phone, p_lead: null, p_msg: m })
+              if (pe) throw new Error(pe.message || pe.code)
+            }
+            await db.from('vendedor247_events').insert([{ phone_last4: last4(phone), type: 'turno_adiado_por_tempo', data: { msgs: msgs.length } }])
+            out.push({ action: 'adiado_por_tempo' })
+          } catch (pe) {
+            // Sem como devolver à fila: não some em silêncio.
+            out.push({ action: 'erro', erro: 'requeue_falhou' })
+            await b.notifyOwner(`⚠️ O agente estourou o tempo e não conseguiu guardar a mensagem do contato ...${last4(phone)} (${((pe as Error)?.message || 'erro').slice(0, 60)}). Veja a conversa e responda você: https://wa.me/${phone}`, phone).catch(() => {})
+          }
+          break
+        }
         // Envio/IA falhou no meio: não some em silêncio — registra e avisa o Leandro (quem responde é ele).
         const msg = (e as Error)?.message || 'erro'
         store.event('erro_processamento', { phone, erro: msg.slice(0, 80) })
@@ -216,18 +275,32 @@ export async function processPhone(db: StoreDb, phone: string, over: Deps = {}) 
   return { action: 'processado', results: out }
 }
 
-/** Cron de 1 min: fila esquecida (função morreu no debounce) + follow-ups/lembretes. */
+/**
+ * Cron de 1 min: fila esquecida (função morreu no debounce) + follow-ups/lembretes.
+ * Orçamento total V247_RUN_BUDGET_MS: telefones são atendidos do mais antigo para o mais novo e só enquanto couber
+ * um turno inteiro; o que não coube fica na fila para o próximo minuto. Follow-ups/lembretes ficam com uma reserva.
+ */
 export async function runCron(db: StoreDb, over: Deps = {}) {
   const s = await loadSettings(db)
   if (!s.enabled) return { action: 'desligado' }
   const now = over.now ?? Date.now()
+  const clock = over.clock ?? Date.now
+  const runEnd = clock() + (over.budgetMs ?? V247_RUN_BUDGET_MS)
+  const queueEnd = runEnd - V247_TICK_RESERVE_MS
   const { data: waiting } = await db.from('vendedor247_conversations').select('phone')
-    .not('pending_since', 'is', null).lt('pending_since', new Date(now - 8000).toISOString()).limit(20)
-  const processed: any[] = []
-  for (const r of waiting || []) processed.push({ phone: last4(r.phone), ...(await processPhone(db, r.phone, over)) })
+    .not('pending_since', 'is', null).lt('pending_since', new Date(now - 8000).toISOString()).order('pending_since', { ascending: true }).limit(20)
+  const processed: unknown[] = []
+  let adiados = 0
+  for (const r of waiting || []) {
+    if (queueEnd - clock() < V247_MIN_TURN_MS) { adiados++; continue } // fica na fila (não foi tocado)
+    const res = await processPhone(db, r.phone, { ...over, deadline: Math.min(queueEnd, clock() + V247_TURN_BUDGET_MS) })
+    const results = (res as { results?: { action: string }[] }).results || []
+    if (res.action === 'adiado_por_tempo' || results.some(x => x.action === 'adiado_por_tempo')) adiados++
+    processed.push({ phone: last4(r.phone), ...res })
+  }
   const store = createMemoryStore(await loadConvs(db))
-  const b = build(db, s, store, over)
-  let ticks: any[] = []
+  const b = build(db, s, store, over, runEnd)
+  let ticks: { phone: string; action: string }[] = []
   try { ticks = await b.forPhone('').tick(now) } finally { await flush(db, store) }
-  return { action: 'ok', fila: processed.length, tick: ticks.map((t: any) => ({ ...t, phone: last4(t.phone) })) }
+  return { action: 'ok', fila: processed.length, adiados, tick: ticks.map(t => ({ ...t, phone: last4(t.phone) })) }
 }
