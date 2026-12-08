@@ -316,7 +316,6 @@ const AULAS = [
   {id:"media/cot-fex-todas.mp4", tipo:'Cotação', tema:"FEX", n:"Cotação FEX — comparando todas as seguradoras", d:"Visão comparativa das cotações de FEX entre as seguradoras.", mats:[]},
   {id:"media/cot-fex-americo.mp4", tipo:'Cotação', tema:"FEX", n:"Cotação FEX — Americo", d:"Como cotar FEX na Americo, passo a passo.", mats:[]},
   {id:"17pvfqU7SJ24D5ruT_jjlw4XI7BQsPI2z", tipo:'Cotação', tema:"Aplicações", n:"Aplicação F&G", d:"Como fazer a aplicação na F&G. Dados de exemplo, não de cliente.", mats:[['pdf','F&G: regras da venda por vídeo','docs/pdf/fg-venda-por-video.pdf']]},
-  {id:"19KR-Rm4S7QGQmlbpn5epoOcc15asZwjD", tipo:'Cotação', tema:"Aplicações", n:"Como o cliente acessa o portal F&G", d:"Como o cliente se cadastra e acessa o portal da F&G para acompanhar a apólice.", mats:[]},
   {id:"1pioiVJrtJFbCHfn4P5pfQURQzrLPS3TH", tipo:'Cotação', tema:"Aplicações", n:"Aplicação National Life", d:"Como fazer a aplicação na National Life. Dados de exemplo, não de cliente.", mats:[]},
   {id:"1hcKI89O45H0-aUloK9WgT7VgQpS6oY7OvhXlCuhjsIk", tipo:'Cotação', tema:"Aplicações", n:"Aplicação Ameritas (parte 1)", d:"Como fazer a aplicação na Ameritas, parte 1. Dados de exemplo, não de cliente.", mats:[]},
   {id:"1aGBOqat7upHTASqDHQZswNKg64k13L4cZPianJVsoeY", tipo:'Cotação', tema:"Aplicações", n:"Aplicação Corebridge", d:"Como fazer a aplicação na Corebridge. Dados de exemplo, não de cliente.", mats:[]},
@@ -468,7 +467,8 @@ const MICON = {seguias:'bank',produtos:'box',scripts:'chat',seguradoras:'bank',f
 const MAT_VIDEOS = AULAS.filter(a=>a.tipo==='Material');
 addRow('row-mat','Materiais de apoio','Produtos, scripts, guias das seguradoras e formulários',
   [...MODS.filter(m=>!['crm','seguradoras'].includes(m.k)).map(m=>({k:'m'+m.k,icon:MICON[m.k]||'book',n:m.n,d:m.d,lessons:modItems(m)})),
-   ...MAT_VIDEOS.map((a,i)=>({k:'mv'+i,icon:ICON_TEMA[a.tema]||'play',n:a.n,d:a.d,lessons:[{id:a.id,t:'video',n:a.n,d:a.d}]}))]);
+   ...MAT_VIDEOS.map((a,i)=>({k:'mv'+i,icon:ICON_TEMA[a.tema]||'play',n:a.n,d:a.d,lessons:[{id:a.id,t:'video',n:a.n,d:a.d}]})),
+   {k:'mposvendas',icon:'heart',n:'Pós-vendas',d:'Acompanhamento do cliente depois da venda: portais das seguradoras e apólice.',lessons:[{id:'19KR-Rm4S7QGQmlbpn5epoOcc15asZwjD',t:'video',n:'Como o cliente acessa o portal F&G',d:'Como o cliente se cadastra e acessa o portal da F&G para acompanhar a apólice.'}]}]);
 // Seguradoras
 addRow('row-seg','Seguradoras','Guia, vídeos de cotação e formulários de cada seguradora',
   CARRIERS.map((c,i)=>({k:'s'+i,icon:'bank',n:c.n,d:c.tag?c.tag+' · '+c.p.join(' · '):c.p.join(' · ')||'Guia da seguradora',land:true,
