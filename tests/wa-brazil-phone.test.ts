@@ -103,7 +103,7 @@ function fixture(options: { leads?: any[]; buyers?: any[]; messages?: any[]; cal
   })
   const dependencies = {
     'next/server': { NextResponse: Response }, '@/lib/supabase/admin': { createAdminClient: () => db },
-    '@/lib/wa-conversation-routing': routing, '@/lib/wa-message-content': content,
+    '@/lib/wa-conversation-routing': routing, '@/lib/vendedor247/hook': { vendedor247Hook: async () => {} }, '@/lib/wa-message-content': content,
     '@/lib/buyer-locale': { localeDoBuyer: async () => 'pt', trad: () => (pt: string) => pt },
     '@/lib/push-notify': { pushToBuyer: async (...args: any[]) => { pushes.push(args) } },
   }

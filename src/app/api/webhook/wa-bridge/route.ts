@@ -3,6 +3,10 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { shouldIgnoreWhatsAppEvent, whatsAppMediaType } from '@/lib/wa-message-content'
 import { localeDoBuyer, trad } from '@/lib/buyer-locale'
 import { sameWhatsAppPhone, whatsAppPhoneVariants, whatsAppStoredPhoneVariants, selectWhatsAppConversation, whatsappEventCutoff, type WhatsAppOutboundContext } from '@/lib/wa-conversation-routing'
+import { vendedor247Hook } from '@/lib/vendedor247/hook'
+
+// O agente responde em segundo plano (debounce + IA): precisa de mais que o padrão da Vercel.
+export const maxDuration = 120
 
 /**
  * POST /api/webhook/wa-bridge
@@ -116,6 +120,10 @@ export async function POST(request: NextRequest) {
       console.log('[WA Inbox] sem dono de bridge identificado — descartado (anti-vazamento)')
       return NextResponse.json({ skipped: 'no_bridge_owner' })
     }
+
+    // Agente Vendedor 24/7 — SÓ no canal do Leandro (863). Nos demais canais retorna na 1ª linha.
+    // Nunca altera a resposta abaixo: o fluxo normal do CRM continua idêntico.
+    await vendedor247Hook(db, { bridgeOwner, isOut, contactPhone, rawContact: String((isOut ? to : from) ?? ''), body: body || '', type, name: push_name })
 
     // Conta de VENDAS (prospect chegando pela página de vendas). Usada abaixo.
     const NEW_CLIENT_BUYER = '2b1971f5-cfa4-4256-bd9e-44c14cd61ffc'

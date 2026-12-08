@@ -59,7 +59,7 @@ for(const channel of ['sms','wa']) for(const body of ['STOP','Please call me']) 
    '@/lib/twilio':{validateTwilioSignature:()=>true,isOptOut:(s:string)=>s==='STOP'},
    '@/lib/notifications':{notifyGroupSmsReply:notify,notifySmsReplyToOwner:notify},
    '@/lib/push-notify':{pushToBuyer:notify},'@/lib/buyer-locale':{localeDoBuyer:async()=> 'en',trad:()=> (_pt:string,en:string)=>en},
-   '@/lib/wa-message-content':content,'@/lib/wa-conversation-routing':routing,
+   '@/lib/wa-message-content':content,'@/lib/wa-conversation-routing':routing, '@/lib/vendedor247/hook':{ vendedor247Hook: async () => {} },
   }
   const mod:any={exports:{}}
   const route=channel==='sms'?'twilio-sms':'wa-bridge'
@@ -88,7 +88,7 @@ for(const channel of ['sms','wa'])test(`${channel}: failed required inbound pers
   if(table==='buyers')return Response.json([])
   return Response.json([])
  }}})
- const deps:Record<string,any>={'next/server':{NextResponse:{json:Response.json}},'@/lib/supabase/admin':{createAdminClient:()=>client},'@/lib/twilio':{validateTwilioSignature:()=>true,isOptOut:()=>false},'@/lib/notifications':{notifyGroupSmsReply:()=>events.push('notify'),notifySmsReplyToOwner:()=>events.push('notify')},'@/lib/push-notify':{pushToBuyer:()=>events.push('notify')},'@/lib/buyer-locale':{},'@/lib/wa-message-content':content,'@/lib/wa-conversation-routing':routing}
+ const deps:Record<string,any>={'next/server':{NextResponse:{json:Response.json}},'@/lib/supabase/admin':{createAdminClient:()=>client},'@/lib/twilio':{validateTwilioSignature:()=>true,isOptOut:()=>false},'@/lib/notifications':{notifyGroupSmsReply:()=>events.push('notify'),notifySmsReplyToOwner:()=>events.push('notify')},'@/lib/push-notify':{pushToBuyer:()=>events.push('notify')},'@/lib/buyer-locale':{},'@/lib/vendedor247/hook':{vendedor247Hook:async()=>{}},'@/lib/wa-message-content':content,'@/lib/wa-conversation-routing':routing}
  const mod:any={exports:{}}
  new Function('require','module','exports','process',transpileModule(readFileSync(`src/app/api/webhook/${channel==='sms'?'twilio-sms':'wa-bridge'}/route.ts`,'utf8'),{compilerOptions:{module:ModuleKind.CommonJS,target:ScriptTarget.ES2022}}).outputText)((name:string)=>{assert.ok(name in deps);return deps[name]},mod,mod.exports,{env:{WA_BRIDGE_KEY:'synthetic-only'}})
  const body=channel==='sms'?new URLSearchParams({From:'+15555550100',To:'+15555550199',Body:'Please call me',MessageSid:'synthetic-retry'}):JSON.stringify({wa_message_id:'synthetic-retry',from:'15555550100',to:'15555550199',body:'Please call me',type:'chat',bridge_owner_buyer_id:uuid(1)})

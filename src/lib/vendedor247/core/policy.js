@@ -1,0 +1,74 @@
+"use strict"
+// Regras deterministicas: valem mesmo que o modelo erre. Texto do lead -> acao.
+const STOP_EXACT = /^\s*["\u201c]?\s*(parar|pare|sair|stop|unsubscribe|baja|cancelar)\s*["\u201d]?\s*[.!]*\s*$/i
+const STOP_PHRASE = /(n[aã]o quero mais (receber|mensagem)|me (tire|remova|exclua) d|para de (me )?(mandar|enviar|escrever)|pare de (me )?(mandar|enviar|escrever)|remove me|no more messages|do not contact|don'?t (contact|text|message) me|stop (texting|messaging|contacting)|dejen de|no me (escriban|manden|env[ií]en)|d[eé]jame en paz)/i
+const HUMAN_RE = /(falar com (uma )?(pessoa|humano|algu[eé]m|o leandro|atendente)|quero (uma )?(pessoa|humano|atendente)|speak (to|with) (a |an )?(human|person|someone|real)|talk to (a )?(human|person|someone|real)|real person|hablar con (una )?(persona|humano|alguien)|persona real|me liga|call me)/i
+const LEGAL_RE = /(contrato|cl[aá]usula|jur[ií]dic|advogad|processo judicial|processar|lgpd|reembolso|chargeback|contract|lawyer|attorney|lawsuit|sue you|legal(ly)?\b|refund|abogado|demanda)/i
+const IRRITATED_RE = /(golpe|scam|spam|fraud|estelion|vou (te )?denunciar|report you|porra|merda|caralho|puta que|fuck|bullshit|stupid|idiot|imbecil|que saco|chega disso|me deixa em paz|leave me alone|vou bloquear|i('| a)m (going to )?block)/i
+const PRICE_RE = /(pre[cç]o|quanto (custa|[eé]|cobra|fica|sai)|valor(es)?\b|mensalidade|investimento|how much|price|pricing|cost|\bfee\b|cu[aá]nto (cuesta|cobra|es|sale)|precio|tarifa)/i
+const MEDIA_TYPES = new Set(["audio", "ptt", "image", "video", "document", "sticker", "location", "vcard", "multi_vcard"])
+
+function lang(text) {
+  const t = " " + String(text || "").toLowerCase().replace(/[^\p{L}\s]/gu, " ") + " "
+  const score = words => words.reduce((n, w) => n + (t.includes(" " + w + " ") ? 1 : 0), 0)
+  const pt = score(["você", "voce", "oi", "olá", "ola", "obrigado", "obrigada", "quero", "não", "nao", "sim", "para", "uma", "quando", "tenho", "trabalho", "bom", "boa", "dia", "tudo", "pode", "preciso", "meu", "minha", "anúncio", "anuncio", "empresa", "clínica", "clinica", "vendedor"])
+  const es = score(["hola", "gracias", "quiero", "tengo", "negocio", "buenos", "buenas", "favor", "cuánto", "cuanto", "puedo", "necesito", "mi", "sí", "qué", "cómo", "como", "una", "estoy", "interesado", "interesada", "información", "informacion"])
+  const en = score(["hi", "hello", "thanks", "thank", "you", "want", "the", "and", "have", "business", "company", "can", "how", "what", "yes", "please", "need", "my", "would", "i", "am", "we", "interested", "about", "more", "is", "are", "do"])
+  const best = Math.max(pt, es, en)
+  if (best === 0) return null
+  if (es === best && es > pt && es >= en) return "es"
+  if (en === best && en > pt && en > es) return "en"
+  return "pt"
+}
+
+const T = {
+  stop: { pt: "Certo, não escrevo mais. Obrigada pelo tempo.", en: "Understood, I won't message you again. Thank you for your time.", es: "Entendido, no escribo más. Gracias por su tiempo." },
+  handoff: { pt: "Certo, o Leandro vai responder pessoalmente por aqui.", en: "Understood, Leandro will reply to you personally here.", es: "Entendido, Leandro le responderá personalmente por aquí." },
+  price: { pt: "O investimento depende do tamanho da operação; o Leandro mostra as opções na demo.", en: "The investment depends on the size of the operation; Leandro walks through the options in the demo.", es: "La inversión depende del tamaño de la operación; Leandro muestra las opciones en la demo." },
+  media: { pt: "Não consigo abrir áudio ou imagem por aqui. Pode me escrever em texto?", en: "I can't open audio or images here. Could you write it as text?", es: "No puedo abrir audios ni imágenes por aquí. ¿Puede escribirme en texto?" },
+  noCalendar: { pt: "Vou confirmar a agenda do Leandro e ele te responde por aqui com os horários.", en: "I'll check Leandro's calendar and he will reply here with available times.", es: "Voy a confirmar la agenda de Leandro y él le responde por aquí con los horarios." },
+  followup1: { pt: "Oi, só passando para ver se ainda faz sentido conversarmos sobre a demo do Vendedor 24/7. Posso te passar horários?", en: "Hi, just checking in to see if a Vendedor 24/7 demo still makes sense. Can I send you some times?", es: "Hola, solo paso a ver si todavía le interesa la demo de Vendedor 24/7. ¿Le paso horarios?" },
+  followup2: { pt: "Última mensagem por aqui: se quiser ver a demo de 30 min com o Leandro, é só responder. Obrigada!", en: "Last message from me: if you'd like the 30-minute demo with Leandro, just reply. Thank you!", es: "Último mensaje por aquí: si quiere ver la demo de 30 min con Leandro, solo responda. ¡Gracias!" },
+}
+const L = l => (l === "en" || l === "es" ? l : "pt")
+
+/** Classifica a mensagem do lead ANTES do modelo. priceAsks = quantas vezes ja perguntou preco antes. */
+function classify(text, { priceAsks = 0, type = "chat" } = {}) {
+  const t = String(text || "").trim()
+  if (MEDIA_TYPES.has(type) && !t) return { action: "media" }
+  if (STOP_EXACT.test(t) || STOP_PHRASE.test(t)) return { action: "stop" }
+  if (HUMAN_RE.test(t)) return { action: "handoff", motivo: "pediu_humano" }
+  if (LEGAL_RE.test(t)) return { action: "handoff", motivo: "juridico_ou_contrato" }
+  if (IRRITATED_RE.test(t)) return { action: "handoff", motivo: "irritado" }
+  if (PRICE_RE.test(t)) return priceAsks >= 1 ? { action: "handoff", motivo: "preco_com_insistencia" } : { action: "price" }
+  return { action: "llm" }
+}
+
+// Saida do modelo: o que NUNCA pode sair, mesmo que o modelo escreva.
+const PRICE_OUT = /(\$\s?\d|US\$|R\$|\d[\d.,]*\s*(d[oó]lares?|dollars?|reais|usd|bucks)|\d+\s*\/\s*(m[eê]s|month|mo))/i
+const GUARANTEE_OUT = /(garant(imos|o|ia|ido)\b|guarantee|garantizamos|100\s?%|sem risco|risk[- ]free)/i
+const URL_OUT = /(https?:\/\/\S+|www\.\S+|wa\.me\S*)/ig
+const AI_ID = /(\bIA\b|\bAI\b|intelig[eê]ncia artificial|artificial intelligence|inteligencia artificial|assistente virtual|virtual assistant)/i
+const NUM_LEADS = /(\d[\d.,]*)\s*(leads?|clientes|customers|clients)/ig
+
+function validateOutgoing(text, { first = false, allowedUrls = [] } = {}) {
+  const problems = []
+  const t = String(text || "").trim()
+  if (!t) problems.push("vazio")
+  if (t.split(/\n+/).filter(Boolean).length > 3) problems.push("mais_de_3_linhas")
+  if (t.length > 480) problems.push("muito_longo")
+  if (PRICE_OUT.test(t)) problems.push("menciona_preco")
+  if (GUARANTEE_OUT.test(t)) problems.push("promete_garantia")
+  for (const u of t.match(URL_OUT) || []) {
+    if (!allowedUrls.some(a => u.replace(/[).,]+$/, "") === a)) problems.push("url_nao_autorizada")
+  }
+  if (first && !AI_ID.test(t)) problems.push("nao_se_identificou_como_ia")
+  for (const m of t.matchAll(NUM_LEADS)) {
+    const n = m[1].replace(/\D/g, "")
+    // 165 e a unica prova autorizada; numeros pequenos de pergunta ("quantos leads") nao sao claim.
+    if (n && Number(n) >= 10 && n !== "165") problems.push("numero_de_resultado_nao_autorizado")
+  }
+  return { ok: problems.length === 0, problems }
+}
+
+module.exports = { classify, validateOutgoing, lang, T, L, PRICE_RE }

@@ -16,7 +16,7 @@ function getResend(): Resend {
  * Send WhatsApp notification via wa-bridge (whatsapp-web.js).
  * Supports both direct (phone number) and groups (JID@g.us).
  */
-async function sendWhatsApp(phone: string, message: string, bridge?: { url: string; key: string } | null, opts?: { noFallback?: boolean; noReplay?: boolean }): Promise<boolean> {
+export async function sendWhatsApp(phone: string, message: string, bridge?: { url: string; key: string } | null, opts?: { noFallback?: boolean; noReplay?: boolean }): Promise<boolean> {
   const clean = (s: string) => String(s).trim().replace(/\\n/g, '').replace(/\s+$/, '').replace(/\/$/, '')
   const bridgeUrl = clean(bridge?.url || process.env.WA_BRIDGE_URL || 'http://62.146.229.13:3457')
   const bridgeKey = (bridge?.key || process.env.WA_BRIDGE_KEY || 'leadflow-bridge-2026').trim()

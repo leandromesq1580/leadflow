@@ -114,7 +114,7 @@ function loadWebhook(db: any, notifications: any[]) {
     'next/server': { NextResponse: Response },
     '@/lib/supabase/admin': { createAdminClient: () => db },
     '@/lib/buyer-locale': { localeDoBuyer: async () => 'pt', trad: () => (pt: string) => pt },
-    '@/lib/wa-conversation-routing': routing,
+    '@/lib/wa-conversation-routing': routing, '@/lib/vendedor247/hook': { vendedor247Hook: async () => {} },
     '@/lib/wa-message-content': messageContent,
     '@/lib/push-notify': { pushToBuyer: async (...args: any[]) => { notifications.push(args) } },
   }

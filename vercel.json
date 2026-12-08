@@ -5,6 +5,7 @@
     { "path": "/api/cron/ai-sequences", "schedule": "* * * * *" },
     { "path": "/api/cron/email-campaigns", "schedule": "* * * * *" },
     { "path": "/api/cron/equipe-notifications", "schedule": "*/5 * * * *" },
-    { "path": "/api/cron/recruit", "schedule": "* * * * *" }
+    { "path": "/api/cron/recruit", "schedule": "* * * * *" },
+    { "path": "/api/cron/vendedor247", "schedule": "* * * * *" }
   ]
 }
