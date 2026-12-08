@@ -22,7 +22,7 @@ class AcademyMateriaisMoveTest(unittest.TestCase):
         self.assertIn("addRow('row-mat'", INDEX)
 
     def test_pdf_fica_sob_a_aplicacao_fg(self):
-        line = next(l for l in INDEX.splitlines() if '1MUfpXof1QkKhDivYOdu8mnOtvFnTZUFY' in l)
+        line = next(l for l in INDEX.splitlines() if '17pvfqU7SJ24D5ruT_jjlw4XI7BQsPI2z' in l)
         self.assertIn('docs/pdf/fg-venda-por-video.pdf', line)
         self.assertIn('F&G: regras da venda por vídeo', line)
         self.assertTrue(PDF.is_file())
