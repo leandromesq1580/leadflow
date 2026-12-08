@@ -8,17 +8,40 @@ const IRRITATED_RE = /(golpe|scam|spam|fraud|estelion|vou (te )?denunciar|report
 const PRICE_RE = /(pre[cç]o|quanto (custa|[eé]|cobra|fica|sai)|valor(es)?\b|mensalidade|investimento|how much|price|pricing|cost|\bfee\b|cu[aá]nto (cuesta|cobra|es|sale)|precio|tarifa)/i
 const MEDIA_TYPES = new Set(["audio", "ptt", "image", "video", "document", "sticker", "location", "vcard", "multi_vcard"])
 
-function lang(text) {
+// Pontua cada idioma. "anuncio" (sem acento) existe em pt e es: nao conta para nenhum (so "anúncio" e pt).
+function langScores(text) {
   const t = " " + String(text || "").toLowerCase().replace(/[^\p{L}\s]/gu, " ") + " "
   const score = words => words.reduce((n, w) => n + (t.includes(" " + w + " ") ? 1 : 0), 0)
-  const pt = score(["você", "voce", "oi", "olá", "ola", "obrigado", "obrigada", "quero", "não", "nao", "sim", "para", "uma", "quando", "tenho", "trabalho", "bom", "boa", "dia", "tudo", "pode", "preciso", "meu", "minha", "anúncio", "anuncio", "empresa", "clínica", "clinica", "vendedor"])
+  const pt = score(["você", "voce", "oi", "olá", "ola", "obrigado", "obrigada", "quero", "não", "nao", "sim", "para", "uma", "quando", "tenho", "trabalho", "bom", "boa", "dia", "tudo", "pode", "preciso", "meu", "minha", "anúncio", "empresa", "clínica", "clinica", "vendedor"])
   const es = score(["hola", "gracias", "quiero", "tengo", "negocio", "buenos", "buenas", "favor", "cuánto", "cuanto", "puedo", "necesito", "mi", "sí", "qué", "cómo", "como", "una", "estoy", "interesado", "interesada", "información", "informacion"])
   const en = score(["hi", "hello", "thanks", "thank", "you", "want", "the", "and", "have", "business", "company", "can", "how", "what", "yes", "please", "need", "my", "would", "i", "am", "we", "interested", "about", "more", "is", "are", "do"])
-  const best = Math.max(pt, es, en)
-  if (best === 0) return null
-  if (es === best && es > pt && es >= en) return "es"
-  if (en === best && en > pt && en > es) return "en"
+  return { pt, es, en }
+}
+
+/**
+ * Idioma da mensagem. `current` = idioma ja firmado na conversa: so troca se outro idioma vencer com folga
+ * (>= 2 palavras e mais que o atual); empate ou mensagem curta/ambigua MANTEM o atual. Sem `current`, empate = pt.
+ */
+function lang(text, current = null) {
+  const s = langScores(text)
+  const best = Math.max(s.pt, s.es, s.en)
+  if (best === 0) return current || null
+  if (current && s[current] !== undefined) {
+    if (s[current] >= best) return current
+    return best >= 2 ? Object.keys(s).find(k => s[k] === best && k !== current) : current
+  }
+  if (s.es === best && s.es > s.pt && s.es >= s.en) return "es"
+  if (s.en === best && s.en > s.pt && s.en > s.es) return "en"
   return "pt"
+}
+
+/** Idioma de uma resposta do modelo, so quando e inequivoco (>= 3 palavras e 2 a mais que o esperado); senao null. */
+function wrongLang(text, expected) {
+  const s = langScores(text)
+  const exp = L(expected)
+  const best = Math.max(s.pt, s.es, s.en)
+  const other = Object.keys(s).find(k => s[k] === best)
+  return best >= 3 && other !== exp && best - s[exp] >= 2 ? other : null
 }
 
 const T = {
@@ -51,9 +74,10 @@ const URL_OUT = /(https?:\/\/\S+|www\.\S+|wa\.me\S*)/ig
 const AI_ID = /(\bIA\b|\bAI\b|intelig[eê]ncia artificial|artificial intelligence|inteligencia artificial|assistente virtual|virtual assistant)/i
 const NUM_LEADS = /(\d[\d.,]*)\s*(leads?|clientes|customers|clients)/ig
 
-function validateOutgoing(text, { first = false, allowedUrls = [] } = {}) {
+function validateOutgoing(text, { first = false, allowedUrls = [], expectedLang = null } = {}) {
   const problems = []
   const t = String(text || "").trim()
+  if (expectedLang && t && wrongLang(t, expectedLang)) problems.push("idioma_errado")
   if (!t) problems.push("vazio")
   if (t.split(/\n+/).filter(Boolean).length > 3) problems.push("mais_de_3_linhas")
   if (t.length > 480) problems.push("muito_longo")
@@ -71,4 +95,4 @@ function validateOutgoing(text, { first = false, allowedUrls = [] } = {}) {
   return { ok: problems.length === 0, problems }
 }
 
-module.exports = { classify, validateOutgoing, lang, T, L, PRICE_RE }
+module.exports = { classify, validateOutgoing, lang, wrongLang, T, L, PRICE_RE }
