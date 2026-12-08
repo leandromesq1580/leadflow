@@ -100,6 +100,7 @@ main{position:relative;z-index:3;margin-top:-30px;padding-bottom:70px}
 .player{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#000;border:1px solid var(--line)}
 .player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .player.docp{aspect-ratio:auto;height:78vh;min-height:560px;background:#EEF1F6}
+.player.pdfp{height:92vh;min-height:720px}
 .player .cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:20px}
 .player .cover .pl{width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#0B1426;font-size:30px;box-shadow:0 0 0 10px rgba(201,165,76,.15),0 20px 40px -10px rgba(201,165,76,.5);transition:.2s}
 .player .cover:hover .pl{transform:scale(1.06)}
@@ -519,7 +520,7 @@ function openModule(k, idx){ location.hash = 'm-'+k+'-'+(idx||0); }
 function playerHTML(l){
   if(l.id.startsWith('media/')) return `<video controls playsinline preload="metadata" poster="${l.poster||l.id.replace(/\.mp4$/,'.jpg')}" src="${l.id}" style="position:absolute;inset:0;width:100%;height:100%;background:#000"></video>`;
   if(isHttp(l.id)) return `<a class="cover" href="${l.id}" target="_blank" rel="noopener"><div class="pl">▶</div><b>${l.n}</b><small>Assistir no Google</small></a>`;
-  if(isLocalPdf(l.id)&&l.inline) return `<iframe src="${l.id}#view=FitH" title="${l.n}" style="background:#fff"></iframe>`;
+  if(isLocalPdf(l.id)&&l.inline) return `<iframe src="${l.id}#view=FitH&navpanes=0&pagemode=none" title="${l.n}" style="background:#fff"></iframe>`;
   if(isLocalPdf(l.id)) return `<a class="cover" href="${l.id}" target="_blank" rel="noopener"><div class="pl">⤢</div><b>${l.n}</b><small>Abrir o PDF original da seguradora (inglês)</small></a>`;
   if(isDoc(l.id)) return `<iframe class="docframe" data-doc="${l.id}" title="${l.n}" style="background:#fff"></iframe>`;
   if(EMBED) return `<iframe src="${prev(l.id)}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
@@ -535,7 +536,7 @@ function renderModule(){
    <div class="crumb"><button onclick="goHome()">← Início</button><span>/</span><span>${m.n}</span></div>
    <div class="lay">
     <div>
-     <div class="player${(isDoc(l.id)||(isLocalPdf(l.id)&&l.inline))?' docp':''}">${playerHTML(l)}</div>
+     <div class="player${(isDoc(l.id)||(isLocalPdf(l.id)&&l.inline))?' docp':''}${(isLocalPdf(l.id)&&l.inline)?' pdfp':''}">${playerHTML(l)}</div>
      <div class="ltitle"><div><div class="k">${String(curIdx+1).padStart(2,'0')} / ${String(m.lessons.length).padStart(2,'0')} · ${TNAME[l.t]||''}</div><h1>${l.n}</h1></div>
       <div class="lact">
        <button class="chip-btn ${done[l.id]?'ok':''}" onclick="toggle('${l.id}')">${done[l.id]?'✓ Concluído':'○ Marcar como concluído'}</button>
