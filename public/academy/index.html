@@ -471,7 +471,7 @@ const MAT_VIDEOS = AULAS.filter(a=>a.tipo==='Material');
 addRow('row-mat','Materiais de apoio','Produtos, scripts, guias das seguradoras e formulários',
   [...MODS.filter(m=>!['crm','seguradoras'].includes(m.k)).map(m=>({k:'m'+m.k,icon:MICON[m.k]||'book',n:m.n,d:m.d,lessons:modItems(m)})),
    ...MAT_VIDEOS.map((a,i)=>({k:'mv'+i,icon:ICON_TEMA[a.tema]||'play',n:a.n,d:a.d,lessons:[{id:a.id,t:'video',n:a.n,d:a.d}]})),
-   {k:'mposvendas',icon:'heart',n:'Pós-vendas',d:'Acompanhamento do cliente depois da venda: portais das seguradoras e apólice.',lessons:[{id:'19KR-Rm4S7QGQmlbpn5epoOcc15asZwjD',t:'video',n:'Como o cliente acessa o portal F&G',d:'Como o cliente se cadastra e acessa o portal da F&G para acompanhar a apólice.'}]}]);
+   {k:'mposvendas',icon:'heart',n:'Pós-vendas',d:'Acompanhamento do cliente depois da venda: portais das seguradoras e apólice.',lessons:[{id:'19KR-Rm4S7QGQmlbpn5epoOcc15asZwjD',t:'video',n:'Como o cliente acessa o portal F&G',d:'Como o cliente se cadastra e acessa o portal da F&G para acompanhar a apólice.'},{id:'docs/pdf/pos-venda-nlg.pdf',t:'pdf',n:'Pós-venda National Life: 7 passos',d:'Os 7 passos da aprovação até a indicação, com mensagens prontas para WhatsApp.'}]}]);
 // Seguradoras
 addRow('row-seg','Seguradoras','Guia, vídeos de cotação e formulários de cada seguradora',
   CARRIERS.map((c,i)=>({k:'s'+i,icon:'bank',n:c.n,d:c.tag?c.tag+' · '+c.p.join(' · '):c.p.join(' · ')||'Guia da seguradora',land:true,
