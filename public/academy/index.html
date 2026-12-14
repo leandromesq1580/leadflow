@@ -370,6 +370,7 @@ const MODS = [
     ['Formulários',[
       {id:'media/app-formularios-fg.mp4',t:'video',n:'Como acessar e baixar formulários F&G'},
       {id:'1y8TDAl_Fokq6VD1a9Npi5iLz_X9NULua',t:'pdf',n:'DocuSign NLG'},
+      {id:'docs/pdf/nlg-consent-electronic.pdf',t:'pdf',inline:true,n:'NLG: Consent to Do Business Electronically',d:'Consentimento para transações eletrônicas da National Life. Assinar junto com o DocuSign.'},
       {id:'docs/fg-w8-perguntas.html',t:'doc',n:'F&G: o que perguntar antes do W-8'},
       {id:'1W79kL_gKZP4ejgI7i7OyMjCJmbilVD9P',t:'pdf',n:'F&G: W-8 para cliente somente com passaporte'},
       {id:'docs/pdf/foresters-guia-licenca-fraternal-ma.pdf',t:'pdf',inline:true,n:'Foresters: guia de preenchimento da Licença Fraternal (Massachusetts)',d:'Passo a passo para preencher as 5 páginas do formulário de licença de agente fraternal de Massachusetts, com pontos de atenção e checklist final. Leia antes de preencher o formulário oficial.'},
@@ -471,7 +472,7 @@ const MAT_VIDEOS = AULAS.filter(a=>a.tipo==='Material');
 addRow('row-mat','Materiais de apoio','Produtos, scripts, guias das seguradoras e formulários',
   [...MODS.filter(m=>!['crm','seguradoras'].includes(m.k)).map(m=>({k:'m'+m.k,icon:MICON[m.k]||'book',n:m.n,d:m.d,lessons:modItems(m)})),
    ...MAT_VIDEOS.map((a,i)=>({k:'mv'+i,icon:ICON_TEMA[a.tema]||'play',n:a.n,d:a.d,lessons:[{id:a.id,t:'video',n:a.n,d:a.d}]})),
-   {k:'mposvendas',icon:'heart',n:'Pós-vendas',d:'Acompanhamento do cliente depois da venda: portais das seguradoras e apólice.',lessons:[{id:'19KR-Rm4S7QGQmlbpn5epoOcc15asZwjD',t:'video',n:'Como o cliente acessa o portal F&G',d:'Como o cliente se cadastra e acessa o portal da F&G para acompanhar a apólice.'},{id:'docs/pdf/pos-venda-nlg.pdf',t:'pdf',n:'Pós-venda National Life: 7 passos',d:'Os 7 passos da aprovação até a indicação, com mensagens prontas para WhatsApp.'}]}]);
+   {k:'mposvendas',icon:'heart',n:'Pós-vendas',d:'Acompanhamento do cliente depois da venda: portais das seguradoras e apólice.',lessons:[{id:'19KR-Rm4S7QGQmlbpn5epoOcc15asZwjD',t:'video',n:'Como o cliente acessa o portal F&G',d:'Como o cliente se cadastra e acessa o portal da F&G para acompanhar a apólice.'},{id:'docs/pdf/pos-venda-nlg.pdf',t:'pdf',n:'Pós-venda National Life: 7 passos',d:'Os 7 passos da aprovação até a indicação, com mensagens prontas para WhatsApp.'},{id:'docs/pdf/nlg-consent-electronic.pdf',t:'pdf',n:'NLG: Consent to Do Business Electronically',d:'Consentimento para transações eletrônicas da National Life. Assinar junto com o DocuSign.'}]}]);
 // Seguradoras
 addRow('row-seg','Seguradoras','Guia, vídeos de cotação e formulários de cada seguradora',
   CARRIERS.map((c,i)=>({k:'s'+i,icon:'bank',n:c.n,d:c.tag?c.tag+' · '+c.p.join(' · '):c.p.join(' · ')||'Guia da seguradora',land:true,
