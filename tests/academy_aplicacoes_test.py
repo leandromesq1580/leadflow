@@ -39,7 +39,7 @@ class AcademyAplicacoesTest(unittest.TestCase):
         for velho in ('1MUfpXof1QkKhDivYOdu8mnOtvFnTZUFY', '1fphQ4sz7xsHOXJArvhUUUa9IJ94OIUN8'):
             self.assertNotIn(velho, text)
         self.assertNotIn('Como acompanhar apólices no portal F&G', text)
-        self.assertEqual(text.count('tema:"Aplicações"'), 4)
+        self.assertEqual(text.count('tema:"Aplicações"'), 5)
         self.assertIn('docs/pdf/fg-venda-por-video.pdf', text)
 
     def test_portal_fg_cliente_saiu_das_aplicacoes_e_esta_em_pos_vendas(self):
@@ -52,6 +52,14 @@ class AcademyAplicacoesTest(unittest.TestCase):
         self.assertIn(vid, text[i:i + 500])
         self.assertLess(text.index("addRow('row-mat'"), i)
         self.assertLess(i, text.index("addRow('row-seg'"))
+
+    def test_foresters_toca_dentro_do_portal(self):
+        text = INDEX.read_text(encoding='utf-8')
+        self.assertIn('{id:"media/app-forester.mp4", tipo:\'Cotação\', tema:"Aplicações", n:"Aplicação Foresters"', text)
+        media = ROOT / 'public' / 'academy' / 'media'
+        self.assertGreater((media / 'app-forester.mp4').stat().st_size, 1_000_000)
+        self.assertTrue((media / 'app-forester.jpg').is_file())
+        self.assertNotIn('1w3yxGd_8CekBTBgT0gCxrgtYuiigc50c', text)
 
 
 if __name__ == '__main__':
