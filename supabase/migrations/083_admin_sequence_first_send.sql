@@ -100,12 +100,22 @@ END $$;
 CREATE FUNCTION public.guard_admin_first_send_enrollment() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 BEGIN
- PERFORM 1 FROM leads WHERE id=NEW.lead_id FOR UPDATE;
+ -- Enrollment identity is fixed. UPDATE already owns the enrollment row: taking
+ -- the lead lock here reverses inbound's lead -> enrollment order and deadlocks.
+ -- Reject retargeting rather than letting UPDATE bypass the INSERT reservation.
+ IF TG_OP='UPDATE' THEN
+  IF (NEW.lead_id,NEW.sequence_id,NEW.buyer_id) IS DISTINCT FROM (OLD.lead_id,OLD.sequence_id,OLD.buyer_id)
+  THEN RAISE EXCEPTION 'enrollment_identity_immutable'; END IF;
+  RETURN NEW;
+ END IF;
+ -- INSERT has no existing enrollment row lock. Serialize with admin claim and
+ -- inbound using lead -> enrollment, compatible with outbound FK KEY SHARE.
+ PERFORM 1 FROM leads WHERE id=NEW.lead_id FOR NO KEY UPDATE;
  IF EXISTS(SELECT 1 FROM admin_sequence_first_sends WHERE sequence_id=NEW.sequence_id AND lead_id=NEW.lead_id)
  THEN RAISE EXCEPTION 'first_send_reserved'; END IF;
  RETURN NEW;
 END $$;
-CREATE TRIGGER guard_admin_first_send_enrollment BEFORE INSERT OR UPDATE ON public.sequence_enrollments
+CREATE TRIGGER guard_admin_first_send_enrollment BEFORE INSERT OR UPDATE OF lead_id,sequence_id,buyer_id ON public.sequence_enrollments
 FOR EACH ROW EXECUTE FUNCTION public.guard_admin_first_send_enrollment();
 REVOKE ALL ON FUNCTION public.admin_first_send_snapshot(uuid,uuid,uuid,uuid),
  public.claim_admin_first_send(uuid,uuid,uuid,uuid,uuid,jsonb,text,text,text,timestamptz),

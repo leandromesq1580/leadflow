@@ -1,4 +1,4 @@
--- 083 — Site intake: lead + card + initial enrollment commit together.
+-- 084 — Site intake: lead + card + initial enrollment commit together.
 -- No backfill, reactivation, outbound send, credit or delivery notification.
 -- Replaces 081 preserving its signature, dedupe and return contract.
 CREATE OR REPLACE FUNCTION public.site_lead_intake(
@@ -78,7 +78,9 @@ BEGIN
       delay_hours := 0;
     END IF;
     e := public.enroll_sequence(p_buyer, s.id, new_id,
-      now() + make_interval(hours => coalesce(delay_hours, 0)));
+      now() + CASE WHEN s.mode = 'ai_until_reply'
+        THEN make_interval(mins => coalesce((s.ai_config->>'initial_delay_minutes')::integer, 0))
+        ELSE make_interval(hours => coalesce(delay_hours, 0)) END);
     IF s.mode = 'ai_until_reply' THEN
       UPDATE sequence_enrollments SET next_run_at = public.sequence_batch_next_window(e.id, e.next_run_at)
        WHERE id = e.id;

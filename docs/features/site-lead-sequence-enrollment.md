@@ -2,7 +2,7 @@
 
 ## Contrato
 
-A migration `083_site_lead_sequence_enrollment.sql` substitui `site_lead_intake`
+A migration `084_site_lead_sequence_enrollment.sql` substitui `site_lead_intake`
 sem alterar assinatura, retorno, dedupe de telefone/idem ou permissões service-role.
 Antes dela, a RPC 081 criava lead e cartão, mas não enrollment; a rota não chama
 `autoEnrollByStage`. Essa função da aplicação não é uma alternativa segura para
@@ -18,20 +18,25 @@ A criação de lead, cartão e inscrições iniciais agora ocorre em **uma trans
 - Legacy sem steps não é inscrito. O primeiro step determina o delay inicial.
 - Todas as sequências legacy elegíveis são inscritas. O índice existente permite
   apenas uma AI ativa/pausada por buyer/lead: havendo múltiplas elegíveis, a primeira
-  por UUID é escolhida deterministicamente. AI respeita a janela configurada.
+  por UUID é escolhida deterministicamente. AI soma `ai_config.initial_delay_minutes`
+  antes de projetar o vencimento na janela configurada (`sequence_batch_next_window`).
 - Erro inesperado no enrollment aborta também lead/cartão. Não se engole o erro:
   o retry pode repetir toda a operação, em vez de deixar um órfão deduplicado.
-- Nenhuma mensagem é enviada pela RPC/request. O cron existente executa as
-  inscrições e mantém os guards de resposta em claim/begin antes de enviar.
+- Nenhuma mensagem é enviada pela RPC. Só no retorno `created=true`, a rota agenda
+  `processSequencesForLead` via `after`, sem reinscrever. Isso preserva o primeiro
+  envio imediato da PR143; dedupe nunca agenda processamento nem rearma inscrições.
+  O engine mantém vencimento/janela e guards de resposta em claim/begin; o cron
+  existente cobre falha ou interrupção do callback.
   Isso não transforma PostgreSQL + provedor externo numa transação distribuída:
   resposta que chega depois da autorização final de envio continua sendo uma
   corrida de execução preexistente, fora do escopo desta alteração.
 
 ## Implantação e limites
 
-**Migration necessária**, com aprovação própria antes de aplicar. Não há alteração
-TypeScript de produção, backfill, recuperação de leads antigos ou reativação.
-Aplicar somente depois das migrations anteriores, incluindo guards 071/073.
+**Migration necessária**, com aprovação própria antes de aplicar. Não há backfill,
+recuperação de leads antigos ou reativação. A rota TypeScript depende da inscrição
+atômica: aplicar 084 antes de publicar essa rota, depois das migrations anteriores
+(guards 071/073 e 083 admin). A 084 elimina o prefixo duplicado 083.
 Rollback lógico, se autorizado: restaurar a definição de `site_lead_intake` da 081;
 não remover inscrições já criadas. Alterações futuras no intake devem preservar
 a mesma transação e os early returns de dedupe.
@@ -42,7 +47,7 @@ Vercel, Supabase gerenciado, Twilio ou wa-bridge; não lê `.env` nem chama prov
 ## Verificação local
 
 ```sh
-node --import tsx --test tests/site-sequence-enrollment.test.ts tests/site-lead-intake.test.ts tests/ai-sequence-cron.test.ts tests/ai-sequence-execution.test.ts tests/legacy-sequence-ownership-sql.test.ts
+node --import tsx --test tests/site-migration-order.test.ts tests/site-atomic-dispatch.test.ts tests/site-sequence-enrollment.test.ts tests/site-lead-intake.test.ts tests/ai-sequence-cron.test.ts tests/ai-sequence-execution.test.ts tests/legacy-sequence-ownership-sql.test.ts
 ```
 
 `site-sequence-fixture.cjs` compartilha o SQL com o teste PostgreSQL real:
@@ -51,11 +56,16 @@ node --import tsx --test tests/site-sequence-enrollment.test.ts tests/site-lead-
 # Python com psycopg; binários PostgreSQL 16 extraídos/instalados localmente.
 # TMPDIR deve ser um diretório scratch privado, com espaço para initdb.
 L4P_TEST_PG_ROOT=/caminho/raiz-pacote-postgresql python tests/site-sequence-pg-concurrency.py
+L4P_TEST_PG_ROOT=/caminho/raiz-pacote-postgresql python tests/admin-first-send-pg-concurrency.py
 ```
 
 O script sobe cluster descartável sem TCP, sem credenciais remotas e o encerra em
 `finally`. Exercita dedupe concorrente por telefone e idem, visibilidade atômica,
 resposta pós-commit e desativação concorrente. Os dados sintéticos ficam no scratch.
+O harness admin carrega também a 083 e reproduz inbound real segurando lead enquanto
+espera enrollment do worker. A correção limita o lock do lead ao INSERT; UPDATE de
+identidade é imutável, sem adquirir lead depois de enrollment. Testa legacy e AI,
+reserva admin vencendo inscrição e vice-versa, sem remover prevenção de duplicidade.
 
 TDD: o primeiro teste de enrollment foi executado antes da migration e falhou
 `0 !== 1`; após a migration passou. A cobertura inclui rollback, retries sem

@@ -3,7 +3,7 @@ const { readFileSync, existsSync } = require('node:fs')
 const buyer = '00000000-0000-4000-8000-000000000001'
 const pipe = '00000000-0000-4000-8000-000000000002'
 const stage = '00000000-0000-4000-8000-000000000003'
-const migration = 'supabase/migrations/083_site_lead_sequence_enrollment.sql'
+const migration = 'supabase/migrations/084_site_lead_sequence_enrollment.sql'
 const read = name => readFileSync('supabase/migrations/' + name, 'utf8')
 function fixtureSql() {
  const base = read('006_inbox_sequences_ai_push.sql')

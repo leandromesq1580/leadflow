@@ -55,6 +55,19 @@ test('filters stage/owner/enabled; schedules every legacy first-step delay and o
  } finally { await db.close() }
 })
 
+test('AI initial delay is applied before projecting into the sending window', async () => {
+ const {db, sequence, call} = await fixture()
+ try {
+  const s = await sequence({mode:'ai_until_reply',ai_config:{initial_delay_minutes:43200,timezone:'UTC',start:'09:00',end:'17:00',days:[1,2,3,4,5]}})
+  await db.query('update sequences set enabled=true where id=$1',[s.id])
+  await call()
+  const e = (await db.query(`select next_run_at, sequence_batch_next_window(id,enrolled_at + interval '43200 minutes') expected,
+   extract(epoch from next_run_at-enrolled_at)/60 delay from sequence_enrollments`)).rows[0]
+  assert.ok(Number(e.delay)>=43200, `initial delay was lost: ${e.delay}`)
+  assert.equal(new Date(e.next_run_at).toISOString(),new Date(e.expected).toISOString())
+ } finally { await db.close() }
+})
+
 test('dedupe never enrolls old leads or restarts completed/stopped/paused/replied records', async () => {
  const {db, sequence, call} = await fixture()
  try {
