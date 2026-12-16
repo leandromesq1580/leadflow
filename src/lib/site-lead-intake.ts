@@ -2,9 +2,11 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 
 /**
  * Entrada de leads do site (wdtagencia.digital/vendedor) no CRM do dono.
- * Não é entrega do marketplace: sem crédito, sem aviso a comprador, sem
- * automação. Lead + cartão + dedupe são atômicos na função SQL `site_lead_intake`
- * (migration 081).
+ * Não é entrega do marketplace: sem crédito e sem aviso a comprador. Lead + cartão +
+ * dedupe são atômicos na função SQL `site_lead_intake` (migration 081), que NÃO dispara
+ * sequência. A inscrição nas sequências do estágio de destino é feita aqui, depois, só
+ * quando o lead foi CRIADO (`afterCreate`) — nunca em dedupe — e uma falha nela jamais
+ * muda a resposta nem desfaz o lead (ver `site-lead-sequences.ts`).
  */
 export const SITE_LEAD_FORM = 'wdtagencia.digital/vendedor'
 // Padrão: Leandro → funil Vendas → estágio "Novo lead". Trocável por variável de ambiente.
@@ -46,7 +48,26 @@ export function intakeTarget(env: Env) {
   }
 }
 
-export async function handleSiteLeadIntake(request: Request, db: IntakeDb, env: Env): Promise<Response> {
+export type SiteLeadCreated = { leadId: string; buyerId: string; stageId: string }
+export type IntakeHooks = { afterCreate?: (created: SiteLeadCreated) => Promise<unknown>; afterCreateTimeoutMs?: number }
+const AFTER_CREATE_TIMEOUT_MS = 10_000
+
+/** Roda o gancho pós-criação isolado: nunca lança, nunca passa de 10 s, log sem PII. */
+async function runAfterCreate(hook: NonNullable<IntakeHooks['afterCreate']>, created: SiteLeadCreated, timeoutMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => hook(created)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs) }),
+    ])
+  } catch (err) {
+    console.error('[site-lead] inscrição em sequência falhou (lead mantido):', (err as Error)?.message)
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+export async function handleSiteLeadIntake(request: Request, db: IntakeDb, env: Env, hooks: IntakeHooks = {}): Promise<Response> {
   const secret = (env.SITE_LEAD_INTAKE_SECRET || '').trim()
   // Sem segredo configurado a rota fica fechada (nunca aceita "sem autenticação").
   if (secret.length < 32) return json({ ok: false, error: 'intake_not_configured' }, 503)
@@ -88,5 +109,7 @@ export async function handleSiteLeadIntake(request: Request, db: IntakeDb, env: 
     console.error('[site-lead] resposta inesperada da função')
     return json({ ok: false, error: 'intake_failed' }, 503)
   }
+  // Só `created === true` (lead novo nesta chamada). Dedupe (idem/phone_30d) nunca inscreve.
+  if (r.created === true && hooks.afterCreate) await runAfterCreate(hooks.afterCreate, { leadId: r.lead_id, buyerId: target.buyerId, stageId: target.stageId }, hooks.afterCreateTimeoutMs ?? AFTER_CREATE_TIMEOUT_MS)
   return json({ ok: true, lead_id: r.lead_id, deduped: r.created === false }, 200)
 }
