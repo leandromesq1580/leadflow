@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { checkSendRate } from '@/lib/send-guard'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { renderTemplate } from '@/lib/template-render'
-import { resolveSendBridge } from '@/lib/wa-bridge'
+import { resolveSendBridge, postManualBridgeMessage } from '@/lib/wa-bridge'
 import { Resend } from 'resend'
 import { getLocale } from '@/lib/locale'
 import { localizeLeadTemplate } from '@/lib/lead-message-template'
@@ -87,12 +87,7 @@ export async function POST(request: NextRequest) {
       try {
         // TIMEOUT obrigatório: sem ele, uma bridge travada penduraria este fetch
         // pra sempre (× 3 tentativas) e a tela do usuário ficava esperando.
-        const res = await fetch(`${sb.url}/send`, {
-          method: 'POST',
-          headers: { apikey: sb.key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ number: cleanPhone, message: body }),
-          signal: AbortSignal.timeout(15000),
-        })
+        const res = await postManualBridgeMessage(sb, cleanPhone, body, 15000)
         if (res.ok) { sendRes = await res.json().catch(() => ({ id: null })); break }
         const err = await res.json().catch(() => ({ error: 'Falha desconhecida' }))
         lastErr = err?.error || 'Falha ao enviar WhatsApp'

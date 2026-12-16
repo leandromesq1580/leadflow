@@ -2,6 +2,18 @@ import type { createAdminClient } from './supabase/admin'
 
 type Db = ReturnType<typeof createAdminClient>
 
+/** Manual text wire protocol, one attempt only; callers own retry policy. */
+export function postManualBridgeMessage(
+  bridge: { url: string; key: string }, number: string, message: string, timeoutMs = 75000,
+): Promise<Response> {
+  return fetch(`${bridge.url}/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: bridge.key },
+    body: JSON.stringify({ number, message }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+}
+
 export interface BridgeConfig {
   url: string
   key: string

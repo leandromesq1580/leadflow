@@ -3,10 +3,9 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 /**
  * Entrada de leads do site (wdtagencia.digital/vendedor) no CRM do dono.
  * Não é entrega do marketplace: sem crédito e sem aviso a comprador. Lead + cartão +
- * dedupe são atômicos na função SQL `site_lead_intake` (migration 081), que NÃO dispara
- * sequência. A inscrição nas sequências do estágio de destino é feita aqui, depois, só
- * quando o lead foi CRIADO (`afterCreate`) — nunca em dedupe — e uma falha nela jamais
- * muda a resposta nem desfaz o lead (ver `site-lead-sequences.ts`).
+ * dedupe e inscrições são atômicos na função SQL `site_lead_intake` (migration 084).
+ * O gancho `afterCreate` apenas agenda o processamento das inscrições confirmadas,
+ * nunca em dedupe. Falha no gancho não desfaz o lead; o cron cobre o processamento.
  */
 export const SITE_LEAD_FORM = 'wdtagencia.digital/vendedor'
 // Padrão: Leandro → funil Vendas → estágio "Novo lead". Trocável por variável de ambiente.
