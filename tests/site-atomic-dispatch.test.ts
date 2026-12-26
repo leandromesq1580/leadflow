@@ -16,6 +16,7 @@ test('actual site route schedules committed enrollment once, never re-enrolls or
    insert into sequence_steps(sequence_id,step_order,delay_hours,step_type,custom_body) values('00000000-0000-4000-8000-000000000010',0,0,'send_template','Hi');`)
   const scheduled: Array<() => Promise<void>> = [], processed: string[] = []
   let applicationEnrolls = 0
+  const enqueued: string[] = [], attempted: string[] = [], order: string[] = []
   const env = { SITE_LEAD_INTAKE_SECRET:'x'.repeat(40), SITE_LEAD_INTAKE_BUYER_ID:buyer, SITE_LEAD_INTAKE_PIPELINE_ID:pipe, SITE_LEAD_INTAKE_STAGE_ID:stage }
   const rpc = async (_fn: string, a: Record<string, unknown>) => ({data:(await db.query('select site_lead_intake($1,$2,$3,$4,$5,$6,$7,$8) r',[a.p_buyer,a.p_pipeline,a.p_stage,a.p_name,a.p_phone,a.p_form,a.p_raw,a.p_idem])).rows[0].r,error:null})
   const deps: Record<string, unknown> = {
@@ -28,7 +29,12 @@ test('actual site route schedules committed enrollment once, never re-enrolls or
     leadCreatedAt:async () => new Date().toISOString(), hasEnrollment:async () => true,
     enroll:async () => { applicationEnrolls++; throw Error('must not enroll after commit') },
    }) },
-   '@/lib/sequence-engine': { processSequencesForLead:async (id: string) => { processed.push(id) } },
+   '@/lib/sequence-engine': { processSequencesForLead:async (id: string) => { processed.push(id); order.push('sequences') } },
+   '@/lib/jarvis-call': {
+    defaultJarvisDeps:() => ({}),
+    enqueueJarvisCall:async (c: { leadId: string }) => { enqueued.push(c.leadId); order.push('enqueue'); return { enqueued: true } },
+    attemptJarvisCall:async (id: string) => { attempted.push(id); order.push('attempt'); return 'called' },
+   },
   }
   const output: { POST?: (r: Request) => Promise<Response> } = {}
   const js = ts.transpileModule(readFileSync('src/app/api/webhook/site-lead/route.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
@@ -40,6 +46,9 @@ test('actual site route schedules committed enrollment once, never re-enrolls or
   assert.equal(scheduled.length,1,'committed enrollment needs immediate processing, not only cron')
   await scheduled[0]()
   assert.deepEqual(processed,[body.lead_id])
+  // Criado: enfileira/segura o WhatsApp ANTES, liga DEPOIS do 200 e só então processa a sequência
+  assert.deepEqual([enqueued,attempted,order],[[body.lead_id],[body.lead_id],['enqueue','attempt','sequences']])
+  scheduled.length = 1
   for (const status of ['active','completed','stopped','paused']) {
    await db.query('update sequence_enrollments set status=$1,current_step=3',[status])
    for (const idem of ['one','phone-retry']) assert.equal((await (await invoke(idem)).json()).deduped,true)
@@ -48,5 +57,6 @@ test('actual site route schedules committed enrollment once, never re-enrolls or
    assert.equal(scheduled.length,1)
   }
   assert.equal(applicationEnrolls,0)
+  assert.deepEqual([enqueued.length,attempted.length],[1,1],'dedupe nunca enfileira nem liga')
  } finally { await db.close() }
 })
