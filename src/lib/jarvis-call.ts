@@ -31,7 +31,7 @@ export const HTTP_TIMEOUT_MS = 15_000
 type Env = Record<string, string | undefined>
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export type JarvisConfig = { enabled: boolean; token: string | null; baseUrl: string; sequenceId: string; allowedDigits: string[] | null }
+export type JarvisConfig = { enabled: boolean; token: string | null; baseUrl: string; sequenceId: string; allowedDigits: string[] | null; liveScheduling?: string }
 
 export function jarvisConfig(env: Env): JarvisConfig {
   const token = (env.JARVIS_TOKEN || '').trim()
@@ -47,6 +47,7 @@ export function jarvisConfig(env: Env): JarvisConfig {
     baseUrl,
     sequenceId: UUID.test(seq) ? seq : FOLLOWUP_SEQUENCE_ID,
     allowedDigits: allowed.length ? allowed : null,
+    ...(env.JARVIS_LIVE_SCHEDULING ? { liveScheduling: env.JARVIS_LIVE_SCHEDULING.trim() } : {}),
   }
 }
 
@@ -130,7 +131,14 @@ export function safeFirstName(name: string | null | undefined): string {
   return clean || 'cliente'
 }
 
-export function buildBriefing(name: string | null | undefined, now: Date): string {
+/**
+ * Briefing do intake WDT, enviado somente no `reason` do make_call.
+ * O cadastro comprova contato, não clique em anúncio: sem proveniência verificada,
+ * sempre usar a abertura de cadastro. Não interpolar UTM ou texto livre como prova.
+ * computeSlots é apenas uma heurística local; não comprova disponibilidade e não
+ * entra neste briefing. Consulta e reserva em conversa são responsabilidade do JARVIS.
+ */
+function legacyBriefing(name: string | null | undefined, now: Date): string {
   const nome = safeFirstName(name)
   const slots = computeSlots(now, 2)
   const horarios = slots.map(s => s.spoken).join(' ou ')
@@ -142,6 +150,39 @@ export function buildBriefing(name: string | null | undefined, now: Date): strin
     + 'Confirmar o dia e a hora combinados em voz alta. Leandro manda o link da reunião pelo WhatsApp depois. '
     + 'Se perguntarem preço ou detalhes técnicos, dizer que o Leandro explica na demonstração. '
     + 'Se a pessoa não puder falar agora, perguntar o melhor horário para o Leandro retornar.'
+}
+
+export function buildBriefing(name: string | null | undefined, now: Date): string {
+  const nome = safeFirstName(name)
+  const p = nyParts(now)
+  const hoje = `${String(p.day).padStart(2, '0')}/${String(p.month).padStart(2, '0')}/${p.year}`
+  return `${nome} deixou seu contato no formulário do site da WDT para conhecer o agente de vendas nos Estados Unidos. `
+    + `Referência de data desta ligação: ${hoje}, Orlando (${CALL_TIME_ZONE}); não é limite de agendamento. `
+    + 'Português brasileiro, frases curtas e tom cordial; roteiro é guia, não monólogo. Ouvir até a pessoa terminar e responder à dúvida antes de retomar o agendamento. '
+    + `Abertura: "Oi, ${nome}, tudo bem? Eu sou a Jarvis, assistente de inteligência artificial do Leandro Mesquita. Esta ligação é gravada. `
+    + 'Você deixou seu contato para conhecer nosso agente de vendas nos Estados Unidos. Pode falar um minutinho?" '
+    + 'Neste cadastro a origem em anúncio não está comprovada: não afirmar que a pessoa clicou ou veio de anúncio. '
+    + 'Se recusar, encerrar gentilmente, sem insistir. Se não puder falar agora, respeitar e não forçar o agendamento. '
+    + 'Se perguntar sobre o agente: "É um assistente de inteligência artificial para ajudar sua empresa a conversar com potenciais clientes e combinar reuniões. '
+    + 'Esta ligação é um exemplo de uma dessas funções. Na demonstração, o Leandro mostra como isso pode funcionar no seu negócio." '
+    + 'Não prometer vendas garantidas, recursos não verificados, idiomas não configurados ou integração universal. '
+    + 'Se perguntar quem é Leandro: "O Leandro Mesquita trabalha com tecnologia, marketing e vendas há mais de 15 anos e mora em Orlando. '
+    + 'Ele ajuda empresas a aplicar inteligência artificial no atendimento e no processo comercial. Vai ser um prazer para ele conhecer seu negócio e atender você." '
+    + 'Se perguntarem preço ou detalhes técnicos não verificados, dizer que o Leandro explica na demonstração. '
+    + 'Convidar para uma demonstração gratuita de 30 minutos. Consultar a agenda real durante a conversa antes de oferecer duas opções disponíveis, no horário de Orlando. '
+    + 'As duas opções são sugestões, não limites: aceitar outra data, inclusive semanas ou meses à frente. Não restringir a um único dia nem à semana atual. '
+    + 'Para data futura: "Claro. Qual dia e horário ficam melhores para você?" Esclarecer "mês que vem" ou "daqui a algumas semanas" até obter data exata, com ano e fuso quando necessário. '
+    + 'Consultar a agenda para a data solicitada, respeitando duração e horários de atendimento configurados. Se estiver ocupada, oferecer alternativas próximas à preferência, sem voltar obrigatoriamente ao primeiro dia sugerido. '
+    + 'Com disponibilidade verificada e concordância explícita do prospect, criar a reserva durante a conversa e só confirmar depois de a ferramenta retornar sucesso. '
+    + 'Revalidar a disponibilidade no momento da criação e evitar duplicidade; consulta anterior não garante reserva. Repetir data completa, hora e fuso de Orlando, considerando o horário de verão da data escolhida. '
+    + 'Se a integração não permitir consultar e reservar durante a conversa, ou se a consulta ou reserva falhar, registrar apenas como preferência pendente e dizer claramente que precisa confirmar. '
+    + 'Nunca fingir consulta, afirmar indisponibilidade sem consultar ou dizer que está marcado sem confirmação do calendário. Não prometer criação pós-chamada como confirmação certa. Consentimento em conversar não é confirmação de agendamento. '
+    + 'Antes de encerrar: "Para o Leandro já conhecer um pouco de você: você já tem empresa aqui nos Estados Unidos?" Esperar a resposta. '
+    + 'Se tem empresa: "E qual é o maior desafio que você está enfrentando hoje no seu negócio?" Se ainda não tem: "E qual é o maior desafio para começar?" '
+    + 'Não repetir perguntas já respondidas. Uma pergunta por vez; esperar e reconhecer a resposta, sem consultoria longa. Não tornar as respostas condição para agendar. Se estiver com pressa, dispensar as perguntas. '
+    + `Com reserva confirmada: "Obrigada, ${nome}. Foi um prazer conversar com você. Ficou combinado [data e hora de Orlando]. Tenha um ótimo dia!" Substituir os colchetes apenas pelos dados da reserva confirmada. `
+    + `Sem reserva confirmada: "Obrigada, ${nome}. Foi um prazer conversar com você. Seu horário ainda precisa ser confirmado. Tenha um ótimo dia!" `
+    + 'Se recusou o convite ou não quis agendar, despedir-se gentilmente sem sugerir que há um horário pendente. Não prometer envio de mensagem, link ou retorno que não esteja implementado e autorizado.'
 }
 
 // ───────────────────────── Chamada HTTP ─────────────────────────
@@ -163,9 +204,17 @@ export async function requestJarvisCall(
   cfg: JarvisConfig, input: { phone: string; name: string | null; now: Date }, fetchImpl: FetchLike = fetch,
 ): Promise<CallResult> {
   if (!cfg.token) return { kind: 'not_called', outcome: 'no_token', response: {} }
+  // Only the rollout selector can switch the script AND scheduler on together.
+  // Never suppress or add a call based on this flag. Missing/malformed = previous flow.
+  const rollout = cfg.liveScheduling || ''
+  const live = rollout === 'all' || (/^\+[1-9]\d{7,14}$/.test(rollout) && rollout === input.phone)
   const body = JSON.stringify({
     tool_name: 'make_call',
-    parameters: { to: input.phone, contact_name: safeFirstName(input.name), reason: buildBriefing(input.name, input.now) },
+    parameters: {
+      to: input.phone, contact_name: safeFirstName(input.name),
+      ...(live ? { reason: buildBriefing(input.name, input.now), scheduling: true, lead_origin: 'registration' }
+        : { reason: legacyBriefing(input.name, input.now) }),
+    },
   })
   let res: Response
   try {
