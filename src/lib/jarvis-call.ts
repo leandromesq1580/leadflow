@@ -31,7 +31,7 @@ export const HTTP_TIMEOUT_MS = 15_000
 type Env = Record<string, string | undefined>
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export type JarvisConfig = { enabled: boolean; token: string | null; baseUrl: string; sequenceId: string; allowedDigits: string[] | null }
+export type JarvisConfig = { enabled: boolean; token: string | null; baseUrl: string; sequenceId: string; allowedDigits: string[] | null; liveScheduling?: string }
 
 export function jarvisConfig(env: Env): JarvisConfig {
   const token = (env.JARVIS_TOKEN || '').trim()
@@ -47,6 +47,7 @@ export function jarvisConfig(env: Env): JarvisConfig {
     baseUrl,
     sequenceId: UUID.test(seq) ? seq : FOLLOWUP_SEQUENCE_ID,
     allowedDigits: allowed.length ? allowed : null,
+    ...(env.JARVIS_LIVE_SCHEDULING ? { liveScheduling: env.JARVIS_LIVE_SCHEDULING.trim() } : {}),
   }
 }
 
@@ -137,6 +138,20 @@ export function safeFirstName(name: string | null | undefined): string {
  * computeSlots é apenas uma heurística local; não comprova disponibilidade e não
  * entra neste briefing. Consulta e reserva em conversa são responsabilidade do JARVIS.
  */
+function legacyBriefing(name: string | null | undefined, now: Date): string {
+  const nome = safeFirstName(name)
+  const slots = computeSlots(now, 2)
+  const horarios = slots.map(s => s.spoken).join(' ou ')
+  return `${nome} acabou de preencher o formulário do site da WDT pedindo para ver o Vendedor 24/7 funcionando. `
+    + `Leandro quer marcar com ${nome} uma demonstração gratuita de 30 minutos, online pelo Google Meet, em português, `
+    + `onde ele mostra o vendedor de IA atendendo um cliente em inglês e marcando visita, como se fosse da empresa de ${nome}. `
+    + `Horários que Leandro pode (horário de Orlando/Flórida): ${horarios}. `
+    + 'Se nenhum servir, aceitar outro horário de segunda a sexta entre 10h e 17h de Orlando, a partir de amanhã. '
+    + 'Confirmar o dia e a hora combinados em voz alta. Leandro manda o link da reunião pelo WhatsApp depois. '
+    + 'Se perguntarem preço ou detalhes técnicos, dizer que o Leandro explica na demonstração. '
+    + 'Se a pessoa não puder falar agora, perguntar o melhor horário para o Leandro retornar.'
+}
+
 export function buildBriefing(name: string | null | undefined, now: Date): string {
   const nome = safeFirstName(name)
   const p = nyParts(now)
@@ -189,9 +204,17 @@ export async function requestJarvisCall(
   cfg: JarvisConfig, input: { phone: string; name: string | null; now: Date }, fetchImpl: FetchLike = fetch,
 ): Promise<CallResult> {
   if (!cfg.token) return { kind: 'not_called', outcome: 'no_token', response: {} }
+  // Only the rollout selector can switch the script AND scheduler on together.
+  // Never suppress or add a call based on this flag. Missing/malformed = previous flow.
+  const rollout = cfg.liveScheduling || ''
+  const live = rollout === 'all' || (/^\+[1-9]\d{7,14}$/.test(rollout) && rollout === input.phone)
   const body = JSON.stringify({
     tool_name: 'make_call',
-    parameters: { to: input.phone, contact_name: safeFirstName(input.name), reason: buildBriefing(input.name, input.now) },
+    parameters: {
+      to: input.phone, contact_name: safeFirstName(input.name),
+      ...(live ? { reason: buildBriefing(input.name, input.now), scheduling: true, lead_origin: 'registration' }
+        : { reason: legacyBriefing(input.name, input.now) }),
+    },
   })
   let res: Response
   try {

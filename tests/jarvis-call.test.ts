@@ -140,7 +140,7 @@ test('briefing: nome malicioso não injeta instrução', () => {
 })
 
 // ───────────── chamada HTTP ─────────────
-const cfg = jarvisConfig({ JARVIS_CALL_ENABLED: '1', JARVIS_TOKEN: TOKEN })
+const cfg = jarvisConfig({ JARVIS_CALL_ENABLED: '1', JARVIS_TOKEN: TOKEN, JARVIS_LIVE_SCHEDULING: 'all' })
 const NOW = at('2026-12-26T17:57:00Z')
 const resp = (status: number, body: unknown) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const callWith = (f: (url: string, init: RequestInit) => Promise<Response>) => requestJarvisCall(cfg, { phone: PHONE, name: 'Maria Silva', now: NOW }, f)
@@ -160,9 +160,23 @@ test('http: pedido correto — URL, Bearer, sem Origin, timeout, corpo make_call
   assert.equal(body.parameters.to, PHONE)
   assert.equal(body.parameters.contact_name, 'Maria')
   assert.deepEqual(Object.keys(body).sort(), ['parameters', 'tool_name'])
-  assert.deepEqual(Object.keys(body.parameters).sort(), ['contact_name', 'reason', 'to'])
+  assert.deepEqual(Object.keys(body.parameters).sort(), ['contact_name', 'lead_origin', 'reason', 'scheduling', 'to'])
   assert.equal(body.parameters.reason, buildBriefing('Maria Silva', NOW))
   assert.match(body.parameters.reason, /só confirmar depois de a ferramenta retornar sucesso/)
+})
+test('WDT: ativação da agenda v2 somente para o telefone de teste ou liberação explícita', async () => {
+  for (const [env, active] of [[PHONE,true], ['+12025550139',false], ['invalid',false], ['',false], ['all',true]] as const) {
+    const config = jarvisConfig({JARVIS_CALL_ENABLED:'1', JARVIS_TOKEN:TOKEN, JARVIS_LIVE_SCHEDULING:env})
+    let params: Record<string, unknown> = {}
+    await requestJarvisCall(config, { phone: PHONE, name:'Maria Silva', now:NOW },async (_, init) => {
+      params=JSON.parse(String(init.body)).parameters
+      return resp(200,{success:true,result:{called:true,call_id:'fixture'}})
+    })
+    assert.equal(params.scheduling,active?true:undefined)
+    assert.equal(params.lead_origin,active?'registration':undefined)
+    assert.equal(String(params.reason).includes('Consultar a agenda real'),active)
+    assert.equal(String(params.reason).includes('Horários que Leandro pode'),!active)
+  }
 })
 test('http: sucesso exige success + called + call_id; o resto NÃO é ligação', async () => {
   const cases: Array<[string, Response, string, string]> = [
