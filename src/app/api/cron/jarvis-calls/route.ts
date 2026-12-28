@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { defaultJarvisDeps, drainJarvisCalls } from '@/lib/jarvis-call'
 
+import { runFollowup } from '@/lib/wdt-followup'
+import { createAdminClient } from '@/lib/supabase/admin'
+
 export const maxDuration = 60
 
 /**
@@ -15,7 +18,12 @@ export async function GET(request: NextRequest) {
   }
   try {
     const { looked, results } = await drainJarvisCalls(defaultJarvisDeps())
-    return NextResponse.json({ ok: true, looked, results })
+    let followup = 'disabled'
+    if (process.env.WDT_VOICE_V1_TEXT) {
+      try { followup = await runFollowup(createAdminClient(), process.env) }
+      catch { followup = 'review' }
+    }
+    return NextResponse.json({ ok: true, looked, results, followup })
   } catch (e) {
     console.error('[jarvis-call] cron falhou:', (e as Error)?.message)
     return NextResponse.json({ error: 'cron_failed' }, { status: 500 })
