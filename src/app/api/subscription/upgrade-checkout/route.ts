@@ -6,6 +6,7 @@ import { getCrmPlan, CRM_PLAN_LIST } from '@/lib/crm-plans'
 import { hasAcceptedCurrentPolicy } from '@/lib/policies'
 import { getLocale } from '@/lib/locale'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
+import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
 /**
  * POST /api/subscription/upgrade-checkout  { plan }
@@ -28,10 +29,14 @@ export async function POST(request: NextRequest) {
     const db = createAdminClient()
     const { data: buyer } = await db
       .from('buyers')
-      .select('id, stripe_customer_id, email, name, crm_subscription_id, crm_subscription_status')
+      .select('id, stripe_customer_id, email, name, crm_subscription_id, crm_subscription_status, is_active, is_admin')
       .eq('auth_user_id', user.id)
       .single()
     if (!buyer) return NextResponse.json({ error: 'Buyer não encontrado' }, { status: 404 })
+
+    const suspended = await suspendedPurchaseBlock(buyer)
+    if (suspended) return suspended
+
     if (!(await hasAcceptedCurrentPolicy(db, buyer.id))) {
       return NextResponse.json({ error: 'Aceite a Política de Leads e Uso antes de alterar a assinatura.', policy_required: true }, { status: 412 })
     }
@@ -90,7 +95,7 @@ export async function POST(request: NextRequest) {
       line_items: [{
         price_data: {
           currency: 'usd',
-          product_data: { name: `Lead4Producers CRM Pro — ${plan.label}`, description: `Upgrade do ${currentPlan?.label || 'plano atual'} pro ${plan.label} — você paga só a diferença agora` },
+          ...await subscriptionProduct(stripe, { name: `Lead4Producers CRM Pro — ${plan.label}`, description: `Upgrade do ${currentPlan?.label || 'plano atual'} pro ${plan.label} — você paga só a diferença agora` }),
           unit_amount: plan.amountCents,
           recurring: { interval: plan.interval, interval_count: plan.intervalCount },
         },
@@ -99,6 +104,7 @@ export async function POST(request: NextRequest) {
       discounts,
       subscription_data: { metadata: { buyer_id: buyer.id, plan: plan.key, interval: plan.interval, ...policyMetadata } },
       metadata: { buyer_id: buyer.id, product_type: 'crm_pro', product_description: `Upgrade CRM Pro — ${plan.label}`, plan: plan.key, kind: 'crm_upgrade', old_subscription_id: sub.id, ...policyMetadata },
+      ...stripeFraudGuards,
       consent_collection: stripeTermsConsent,
       success_url: 'https://lead4producers.com/dashboard/credits?upgraded=1',
       cancel_url: 'https://lead4producers.com/dashboard/credits?cancelled=true',

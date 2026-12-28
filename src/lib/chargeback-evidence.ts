@@ -1,7 +1,9 @@
 import Stripe from 'stripe'
 import type { createAdminClient } from './supabase/admin'
+import { formatFloridaDateTime } from './florida-time'
 import { notifyAdmins } from './notifications'
 import { getStripe } from './stripe'
+import { disputeLockSummary, disputeNeedsAlert, lockDisputedAccount } from './dispute-lock'
 
 type Db = ReturnType<typeof createAdminClient>
 
@@ -53,15 +55,37 @@ export async function recordCompletedPurchaseConsent(db: Db, session: Stripe.Che
   if (error && !/duplicate|unique/i.test(error.message)) throw error
 }
 
-/** Guarda toda mudanca de disputa e avisa o administrador sem enviar evidencia. */
+/**
+ * Renovacao do CRM grava so o id da fatura em payments, entao a cobranca nao leva ao
+ * cliente pelo PaymentIntent. O dono do cartao na Stripe leva: primeiro pelo cadastro,
+ * depois pelo buyer_id que o Checkout grava na assinatura.
+ */
+async function buyerFromCustomer(db: Db, customerId: string): Promise<string | null> {
+  const { data } = await db.from('buyers').select('id').eq('stripe_customer_id', customerId).limit(1).maybeSingle()
+  if (data?.id) return data.id
+  try {
+    const subs = await getStripe().subscriptions.list({ customer: customerId, status: 'all', limit: 100 })
+    const fromSub = subs.data.find(sub => sub.metadata?.buyer_id)?.metadata.buyer_id
+    if (!fromSub) return null
+    const { data: buyer } = await db.from('buyers').select('id').eq('id', fromSub).maybeSingle()
+    return buyer?.id || null
+  } catch (error) {
+    console.error('[Chargeback] failed to resolve buyer from customer:', error)
+    return null
+  }
+}
+
+/** Guarda toda mudanca de disputa, aplica a trava da conta e avisa o administrador. Nunca envia evidencia. */
 export async function recordStripeDispute(db: Db, event: Stripe.Event, dispute: Stripe.Dispute) {
   const raw = dispute as Stripe.Dispute & { payment_intent?: unknown }
   let paymentIntentId = stripeId(raw.payment_intent)
   const chargeId = stripeId(dispute.charge)
+  let customerId: string | null = null
   if (!paymentIntentId && chargeId) {
     try {
       const charge = await getStripe().charges.retrieve(chargeId)
       paymentIntentId = stripeId(charge.payment_intent)
+      customerId = stripeId(charge.customer)
     } catch (error) {
       console.error('[Chargeback] failed to retrieve disputed charge:', error)
     }
@@ -84,10 +108,13 @@ export async function recordStripeDispute(db: Db, event: Stripe.Event, dispute: 
     try {
       const intent = await getStripe().paymentIntents.retrieve(paymentIntentId)
       buyerId = intent.metadata?.buyer_id || null
+      customerId = stripeId(intent.customer) || customerId
     } catch (error) {
       console.error('[Chargeback] failed to resolve buyer from PaymentIntent:', error)
     }
   }
+
+  if (!buyerId && customerId) buyerId = await buyerFromCustomer(db, customerId)
 
   const dueBy = dispute.evidence_details?.due_by
     ? new Date(dispute.evidence_details.due_by * 1000).toISOString()
@@ -126,8 +153,16 @@ export async function recordStripeDispute(db: Db, event: Stripe.Event, dispute: 
   })
   if (eventError && !/duplicate|unique/i.test(eventError.message)) throw eventError
 
-  if (event.type === 'charge.dispute.created') {
+  const lock = await lockDisputedAccount(db, getStripe(), { dispute, buyerId, customerId })
+
+  if (disputeNeedsAlert(event.type, lock)) {
     const amount = (dispute.amount / 100).toLocaleString('en-US', { style: 'currency', currency: dispute.currency.toUpperCase() })
-    await notifyAdmins(`🚨 *CHARGEBACK ABERTO*\n💵 ${amount}\n📋 Motivo: ${dispute.reason || 'não informado'}\n⏳ Prazo: ${dueBy || 'consultar Stripe'}\n🔎 Caso: ${dispute.id}\n\nAbra Admin → Chargebacks antes de enviar a resposta.`)
+    const deadline = dueBy ? `${formatFloridaDateTime(dueBy, 'pt')} (Flórida)` : 'consultar Stripe'
+    const summary = disputeLockSummary(lock)
+    await notifyAdmins(`🚨 *CHARGEBACK ABERTO*\n💵 ${amount}\n📋 Motivo: ${dispute.reason || 'não informado'}\n⏳ Prazo: ${deadline}\n🔎 Caso: ${dispute.id}${summary ? `\n\n${summary}` : ''}\n\nAbra Admin → Chargebacks antes de enviar a resposta.`)
   }
+
+  // Erro devolve 500 para a Stripe reenviar o evento: a trava tenta de novo, ou confirma
+  // que o evento simultâneo terminou o trabalho.
+  if (lock.outcome === 'incomplete' || lock.outcome === 'in_progress') throw new Error(`dispute lock incomplete: ${dispute.id}`)
 }
