@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fakeDb } from './helpers/fake-billing-db'
 import { DISPUTE_LOCK_SINCE, disputeLocksAccount, disputeNeedsAlert, lockDisputedAccount } from '../src/lib/dispute-lock'
 import { CARD_STATEMENT_NAME, stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '../src/lib/stripe-guards'
-import { BILLING_EMAILS_SINCE, nextRenewal, receiptEmail, renewalEmail, sendPendingReceipts, sendRenewalNotices } from '../src/lib/billing-notices'
+import { BILLING_EMAILS_SINCE, nameDraftInvoices, nextRenewal, receiptEmail, renewalEmail, sendPendingReceipts, sendRenewalNotices } from '../src/lib/billing-notices'
 
 const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const NOW = Date.parse('2027-01-10T15:00:00Z')
@@ -184,6 +184,17 @@ test('e-mails nos três idiomas trazem valor, nome na fatura e não deixam HTML 
     }
     assert.doesNotMatch(receipt.html, /<b>Ana/)
   }
+})
+
+test('renovação leva o nome na fatura; fatura de outro negócio da conta não é tocada e uma falha não para as outras', async () => {
+  const draft = (id: string, buyer_id?: string, statement_descriptor: string | null = null) => ({ id, statement_descriptor, parent: { subscription_details: { metadata: buyer_id ? { buyer_id } : {} } } })
+  const updates: any[] = []
+  const stripe: any = { invoices: {
+    list: (query: any) => { assert.equal(query.status, 'draft'); return (async function* () { yield draft('in_erro', 'b1'); yield draft('in_ok', 'b1'); yield draft('in_router4ai'); yield draft('in_feita', 'b1', 'LEAD4PRODUCERS'); yield { id: 'in_avulsa', parent: null } })() },
+    update: async (id: string, params: any) => { if (id === 'in_erro') throw new Error('x'); updates.push([id, params]) },
+  } }
+  assert.deepEqual(await nameDraftInvoices(stripe), { named: 1, failed: 1 })
+  assert.deepEqual(updates, [['in_ok', { statement_descriptor: 'LEAD4PRODUCERS' }]])
 })
 
 test('cron de cobrança está agendado e exige o segredo', () => {

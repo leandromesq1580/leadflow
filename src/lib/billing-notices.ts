@@ -224,3 +224,24 @@ export async function sendRenewalNotices(db: Db, stripe: Pick<Stripe, 'subscript
   }
   return deliver(db, items, send)
 }
+
+/**
+ * Nome na fatura do cartão das RENOVAÇÕES. As assinaturas vendidas antes de 28/12/2026 usam
+ * produto criado pelo Checkout, que a Stripe não deixa alterar. A fatura de renovação fica
+ * cerca de uma hora em rascunho antes de cobrar, e o texto dela vale mais que o do produto.
+ */
+export async function nameDraftInvoices(stripe: Pick<Stripe, 'invoices'>) {
+  const counts = { named: 0, failed: 0 }
+  for await (const invoice of stripe.invoices.list({ status: 'draft', limit: 100 })) {
+    // sem buyer_id a fatura é de outro negócio da mesma conta Stripe
+    if (!invoice.id || invoice.statement_descriptor || !invoice.parent?.subscription_details?.metadata?.buyer_id) continue
+    try {
+      await stripe.invoices.update(invoice.id, { statement_descriptor: CARD_STATEMENT_NAME })
+      counts.named++
+    } catch (error) {
+      counts.failed++
+      console.error(`[Billing] nome na fatura ${invoice.id}:`, error instanceof Error ? error.message : error)
+    }
+  }
+  return counts
+}
