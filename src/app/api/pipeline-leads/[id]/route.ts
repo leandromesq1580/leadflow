@@ -4,6 +4,7 @@ import { runAutomations } from '@/lib/automation-engine'
 import { autoEnrollByStage, cancelEnrollmentsForStage, processSequencesForLead } from '@/lib/sequence-engine'
 import { atorDaSessao, podeOperarQuadro, registraMovimento } from '@/lib/pipeline-guard'
 
+import {commercialPhone,consentRows,rollout} from '@/lib/wdt-rollout'
 import { followupConfig } from '@/lib/wdt-followup'
 import { WDT, SALES, NO_ANSWER } from '@/lib/wdt-voice'
 
@@ -36,6 +37,13 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     && alvo.pipeline_id === SALES && !ator.memberId && ator.buyerId === WDT && !!manual_drag_from
   if (targeted && (manual_drag_from !== prevStageId || prevStageId === stage_id)) {
     return NextResponse.json({ error: 'Card alterado; recarregue o quadro.' }, { status: 409 })
+  }
+  if (targeted && rollout(process.env)) {
+    try {
+      const [row]=await consentRows(db,[alvo.lead_id],process.env)
+      const phone=row && commercialPhone(row,process.env,new Date())
+      if (phone && !phones.includes(phone)) phones.push(phone)
+    } catch { return NextResponse.json({error:'Não foi possível conferir autorização. Card não movido.'},{status:503}) }
   }
   const { data, error } = targeted
     ? await db.rpc('wdt_manual_move', { p_card:id, p_old:prevStageId, p_position:0, p_actor:ator.authUserId, p_phones:phones })

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { defaultJarvisDeps, drainJarvisCalls } from '@/lib/jarvis-call'
 
+import {pendingConsent} from '@/lib/wdt-rollout'
 import { runFollowup } from '@/lib/wdt-followup'
 import { createAdminClient } from '@/lib/supabase/admin'
 
@@ -20,7 +21,10 @@ export async function GET(request: NextRequest) {
     const { looked, results } = await drainJarvisCalls(defaultJarvisDeps())
     let followup = 'disabled'
     if (process.env.WDT_VOICE_V1_TEXT) {
-      try { followup = await runFollowup(createAdminClient(), process.env) }
+      try {
+        const db=createAdminClient()
+        followup = await runFollowup({rpc:db.rpc.bind(db),pendingConsent:()=>pendingConsent(db,process.env)}, process.env)
+      }
       catch { followup = 'review' }
     }
     return NextResponse.json({ ok: true, looked, results, followup })
