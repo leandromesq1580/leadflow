@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as stripeGuards from '../src/lib/stripe-guards'
 import { readFileSync } from 'node:fs'
 import { transpileModule, ModuleKind } from 'typescript'
 import { isLeadLanguage, leadLanguageForLead, purchaseLeadLanguage, leadLanguageLabel } from '../src/lib/lead-language'
@@ -102,6 +103,7 @@ test('checkout rejects missing/invalid language and sends selected language to S
       checkoutPolicyMetadata: async () => ({ policy_version: 'test', policy_sha256: 'hash', policy_acceptance_id: 'acceptance', policy_accepted_at: '2026-09-07', policy_locale: 'pt' }),
       stripeTermsConsent: { terms_of_service: 'required' },
     },
+    '@/lib/stripe-guards': stripeGuards,
     '@/lib/referral': { discountForOrder: async () => 0 },
     '@/lib/sales-team-pricing': {
       NO_TEAM_PRICING: { is_member: false, lead_unit_price_cents: 2100 },
@@ -124,6 +126,11 @@ test('checkout rejects missing/invalid language and sends selected language to S
       assert.equal(params.payment_intent_data.metadata.lead_language, leadLanguage)
       assert.ok(params.line_items[0].price_data.product_data.name.includes(leadLanguageLabel(leadLanguage as 'pt' | 'es')))
       assert.equal(params.line_items[0].price_data.unit_amount, packageId === 'lead_10' ? 2800 : 400)
+      // o que chega de fato na Stripe: 3DS pedido, só cartão, sem Link, nome na fatura
+      assert.equal(params.payment_method_options.card.request_three_d_secure, 'any')
+      assert.deepEqual(params.payment_method_types, ['card'])
+      assert.equal(params.wallet_options.link.display, 'never')
+      assert.equal(params.payment_intent_data.statement_descriptor_suffix, 'LEAD4PRODUCERS')
     }
   }
 })

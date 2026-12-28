@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { hasAcceptedCurrentPolicy } from '@/lib/policies'
 import { getLocale } from '@/lib/locale'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
+import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
 /**
  * POST /api/apolices/checkout — assinatura do add-on Gestão de Apólices ($39/mês).
@@ -23,10 +24,14 @@ export async function POST() {
     const db = createAdminClient()
     const { data: buyer } = await db
       .from('buyers')
-      .select('id, stripe_customer_id, email, name')
+      .select('id, stripe_customer_id, email, name, is_active, is_admin')
       .eq('auth_user_id', user.id)
       .single()
     if (!buyer) return NextResponse.json({ error: 'Buyer not found' }, { status: 404 })
+
+    const suspended = await suspendedPurchaseBlock(buyer)
+    if (suspended) return suspended
+
     if (!(await hasAcceptedCurrentPolicy(db, buyer.id))) {
       return NextResponse.json({ error: 'Aceite a Política de Leads e Uso antes de assinar.', policy_required: true }, { status: 412 })
     }
@@ -52,10 +57,10 @@ export async function POST() {
       line_items: [{
         price_data: {
           currency: 'usd',
-          product_data: {
+          ...await subscriptionProduct(stripe, {
             name: 'Lead4Producers — Gestão de Apólices (add-on)',
             description: 'Seu book sincronizado com o portal da seguradora: pendências, dívidas e risco de chargeback, todo dia',
-          },
+          }),
           unit_amount: ADDON_APOLICES_CENTS,
           recurring: { interval: 'month' },
         },
@@ -63,6 +68,7 @@ export async function POST() {
       }],
       metadata: { buyer_id: buyer.id, product_type: 'addon_apolices', product_description: 'Gestão de Apólices', addon: 'apolices', ...policyMetadata },
       subscription_data: { metadata: { buyer_id: buyer.id, addon: 'apolices', ...policyMetadata } },
+      ...stripeFraudGuards,
       consent_collection: stripeTermsConsent,
       success_url: 'https://lead4producers.com/dashboard/apolices?addon=ok',
       cancel_url: 'https://lead4producers.com/dashboard/apolices?cancelled=1',

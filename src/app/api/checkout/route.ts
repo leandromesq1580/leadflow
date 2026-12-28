@@ -11,6 +11,7 @@ import { readSalesTeamPricing, purchaseUnitPrice, NO_TEAM_PRICING } from '@/lib/
 import { isLeadLanguage, leadLanguageLabel } from '@/lib/lead-language'
 import { getLocale } from '@/lib/locale'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
+import { CARD_STATEMENT_NAME, stripeFraudGuards, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
 export async function POST(request: NextRequest) {
   try {
@@ -54,13 +55,16 @@ export async function POST(request: NextRequest) {
     const db = createAdminClient()
     const { data: buyer } = await db
       .from('buyers')
-      .select('id, stripe_customer_id, email, name')
+      .select('id, stripe_customer_id, email, name, is_active, is_admin')
       .eq('auth_user_id', user.id)
       .single()
 
     if (!buyer) {
       return NextResponse.json({ error: 'Buyer not found' }, { status: 404 })
     }
+
+    const suspended = await suspendedPurchaseBlock(buyer)
+    if (suspended) return suspended
 
     // ❄️ Lead frio só se vende com estoque no idioma (21/09/2026): antes o pacote era
     // vendido com estoque zero, "entregava" 0 em silêncio e virava chargeback sem defesa.
@@ -135,8 +139,10 @@ export async function POST(request: NextRequest) {
       },
       payment_intent_data: {
         description: `${selectedPackage.quantity}x ${catalog[productType].name} — ${leadLanguageLabel(leadLanguage)} — ${buyer.name || buyer.email}`,
+        statement_descriptor_suffix: CARD_STATEMENT_NAME,
         metadata: { buyer_id: buyer.id, package_id: selectedPackage.id, lead_language: leadLanguage, ...policyMetadata },
       },
+      ...stripeFraudGuards,
       consent_collection: stripeTermsConsent,
       success_url: 'https://lead4producers.com/dashboard/credits?success=true',
       cancel_url: 'https://lead4producers.com/dashboard/credits?cancelled=true',

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as stripeGuards from '../src/lib/stripe-guards'
 import { readFileSync } from 'node:fs'
 import { ModuleKind, JsxEmit, transpileModule } from 'typescript'
 import * as React from 'react'
@@ -192,6 +193,7 @@ test('admin block also rejects buying the IA add-on; admin grant avoids duplicat
       '@/lib/policies': { hasAcceptedCurrentPolicy: async () => true },
       '@/lib/locale': { getLocale: async () => 'pt' },
       '@/lib/checkout-policy': { checkoutPolicyMetadata: async () => ({}), stripeTermsConsent: {} },
+      '@/lib/stripe-guards': stripeGuards,
       '@/lib/stripe': { getStripe: () => { throw new Error('Stripe must not be called') } },
     })
     assert.equal((await route.POST(new Request('https://example.invalid', { method: 'POST', body: '{"accept_policy":true}' }))).status, status)

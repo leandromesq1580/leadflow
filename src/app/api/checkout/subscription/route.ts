@@ -6,6 +6,7 @@ import { hasAcceptedCurrentPolicy } from '@/lib/policies'
 import { getCrmPlan } from '@/lib/crm-plans'
 import { getLocale } from '@/lib/locale'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
+import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
 /**
  * POST /api/checkout/subscription — Create Stripe Checkout for CRM Pro $99/mo
@@ -26,11 +27,14 @@ export async function POST(request: NextRequest) {
     const db = createAdminClient()
     const { data: buyer } = await db
       .from('buyers')
-      .select('id, stripe_customer_id, email, name, crm_subscription_status')
+      .select('id, stripe_customer_id, email, name, crm_subscription_status, is_active, is_admin')
       .eq('auth_user_id', user.id)
       .single()
 
     if (!buyer) return NextResponse.json({ error: 'Buyer not found' }, { status: 404 })
+
+    const suspended = await suspendedPurchaseBlock(buyer)
+    if (suspended) return suspended
 
     // 🔏 CLICKWRAP (2026-07-28): sem aceite da política vigente, sem assinatura.
     if (!(await hasAcceptedCurrentPolicy(db, buyer.id))) {
@@ -65,7 +69,7 @@ export async function POST(request: NextRequest) {
       line_items: [{
         price_data: {
           currency: 'usd',
-          product_data: { name: `Lead4Producers CRM Pro — ${plan.label}`, description },
+          ...await subscriptionProduct(stripe, { name: `Lead4Producers CRM Pro — ${plan.label}`, description }),
           unit_amount: plan.amountCents,
           recurring: { interval: plan.interval, interval_count: plan.intervalCount },
         },
@@ -73,6 +77,7 @@ export async function POST(request: NextRequest) {
       }],
       metadata: { buyer_id: buyer.id, product_type: 'crm_pro', product_description: `CRM Pro — ${plan.label}`, plan: plan.key, interval: plan.interval, ...policyMetadata },
       subscription_data: { metadata: { buyer_id: buyer.id, plan: plan.key, interval: plan.interval, ...policyMetadata } },
+      ...stripeFraudGuards,
       consent_collection: stripeTermsConsent,
       success_url: 'https://lead4producers.com/dashboard?crm=activated',
       cancel_url: 'https://lead4producers.com/dashboard/credits?cancelled=true',

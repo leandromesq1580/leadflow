@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { hasAcceptedCurrentPolicy } from '@/lib/policies'
 import { getLocale } from '@/lib/locale'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
+import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
 /**
  * POST /api/roteiro/checkout — assinatura do add-on "IA na Ligação" ($49/mês).
@@ -25,10 +26,14 @@ export async function POST() {
     const db = createAdminClient()
     const { data: buyer } = await db
       .from('buyers')
-      .select('id, stripe_customer_id, email, name')
+      .select('id, stripe_customer_id, email, name, is_active, is_admin')
       .eq('auth_user_id', user.id)
       .single()
     if (!buyer) return NextResponse.json({ error: 'Buyer not found' }, { status: 404 })
+
+    const suspended = await suspendedPurchaseBlock(buyer)
+    if (suspended) return suspended
+
     const ia = (await readBuyerFeatures(db, buyer.id)).find(f => f.id === 'ia_ligacao')!
     if (ia.mode === 'disabled') return NextResponse.json({ error: 'Ligação com IA bloqueada pelo administrador.' }, { status: 403 })
     if (ia.enabled) return NextResponse.json({ error: 'Ligação com IA já liberada nesta conta.' }, { status: 400 })
@@ -56,10 +61,10 @@ export async function POST() {
       line_items: [{
         price_data: {
           currency: 'usd',
-          product_data: {
+          ...await subscriptionProduct(stripe, {
             name: 'Lead4Producers — IA na Ligação (add-on)',
             description: 'A IA escuta sua ligação ao vivo e sugere a resposta do seu script na hora — inclui 600 min/mês de escuta',
-          },
+          }),
           unit_amount: ADDON_IA_CENTS,
           recurring: { interval: 'month' },
         },
@@ -67,6 +72,7 @@ export async function POST() {
       }],
       metadata: { buyer_id: buyer.id, product_type: 'addon_ia_ligacao', product_description: 'IA na Ligação', addon: 'ia_ligacao', ...policyMetadata },
       subscription_data: { metadata: { buyer_id: buyer.id, addon: 'ia_ligacao', ...policyMetadata } },
+      ...stripeFraudGuards,
       consent_collection: stripeTermsConsent,
       success_url: 'https://lead4producers.com/dashboard/roteiro?addon=ok',
       cancel_url: 'https://lead4producers.com/dashboard/roteiro?cancelled=1',
