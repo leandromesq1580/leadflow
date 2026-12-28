@@ -38,7 +38,7 @@ type Locale = 'pt' | 'en' | 'es'
 export const subscriptionDay = (seconds: number, locale: string) =>
   formatFloridaDateTime(seconds * 1000, locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
 
-/** Assinatura feita no iPhone: não existe na Stripe, então nem portal nem troca de plano servem. */
+/** Assinatura feita no iPhone: não existe na Stripe, então não há troca de plano por aqui. */
 export const isAppleSubscription = (subscriptionId: string | null | undefined) => !!subscriptionId?.startsWith('apple:')
 
 /**
@@ -76,11 +76,23 @@ export function renewalNotice(subscriptionId: string | null | undefined, state: 
   return {
     title: L('Renovação automática cancelada', 'Automatic renewal canceled', 'Renovación automática cancelada'),
     detail: L(
-      `Não haverá nova cobrança; seu acesso continua até ${end}.`,
-      `There will be no new charge; your access continues until ${end}.`,
-      `No habrá otro cobro; tu acceso continúa hasta el ${end}.`,
+      `Não haverá nova cobrança do CRM Pro; seu acesso continua até ${end}.`,
+      `There will be no new CRM Pro charge; your access continues until ${end}.`,
+      `No habrá otro cobro del CRM Pro; tu acceso continúa hasta el ${end}.`,
     ),
   }
+}
+
+/**
+ * Texto do botão que abre o portal da Stripe. Ele nunca some: quem assina o CRM pela Apple, ou
+ * tem cortesia, pode ter complementos (apólices, IA na ligação) e faturas na Stripe.
+ */
+export function portalLabel(subscriptionId: string | null | undefined, state: SubscriptionState | null | undefined, locale: Locale): string {
+  const L = (pt: string, en: string, es: string) => locale === 'en' ? en : locale === 'es' ? es : pt
+  if (!subscriptionId || isAppleSubscription(subscriptionId) || state?.endedAt != null) return L('Faturas e cartão', 'Invoices and card', 'Facturas y tarjeta')
+  return renewalNotice(subscriptionId, state, locale)
+    ? L('Abrir portal da assinatura', 'Open subscription portal', 'Abrir portal de suscripción')
+    : L('Gerenciar ou cancelar', 'Manage or cancel', 'Gestionar o cancelar')
 }
 
 /** Por que a troca de plano está bloqueada e o que o cliente pode fazer. */

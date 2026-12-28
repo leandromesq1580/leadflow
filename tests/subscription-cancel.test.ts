@@ -35,8 +35,8 @@ test('cancelamento do portal, do admin e com término futuro são lidos corretam
 
 test('texto diz a verdade nos três idiomas, inclusive quando não sabemos', () => {
   assert.equal(renewalNotice('sub_1', subscriptionState(renewing), 'pt'), null)
-  assert.match(renewalNotice('sub_1', subscriptionState(portalCanceled), 'pt')!.detail, /Não haverá nova cobrança; seu acesso continua até 23\/01\/2027/)
-  assert.match(renewalNotice('sub_1', subscriptionState(portalCanceled), 'en')!.detail, /no new charge; your access continues until 01\/23\/2027/)
+  assert.match(renewalNotice('sub_1', subscriptionState(portalCanceled), 'pt')!.detail, /Não haverá nova cobrança do CRM Pro; seu acesso continua até 23\/01\/2027/)
+  assert.match(renewalNotice('sub_1', subscriptionState(portalCanceled), 'en')!.detail, /no new CRM Pro charge; your access continues until 01\/23\/2027/)
   assert.match(renewalNotice('sub_1', subscriptionState(portalCanceled), 'es')!.title, /cancelada/)
   const later = renewalNotice('sub_1', subscriptionState(endsLater), 'pt')!
   assert.match(later.title, /23\/07\/2027/)
@@ -67,6 +67,7 @@ function load(file: string, deps: Record<string, unknown>): any {
 const BUYER = { id: 'b1', name: 'Ana Lima', email: 'ana@example.com', crm_plan: 'pro', is_active: true, is_admin: false, stripe_customer_id: 'cus_1', crm_subscription_id: 'sub_1', crm_subscription_status: 'active' }
 function world(subscription: any, buyer: any = BUYER, locale = 'pt') {
   const writes: string[] = []
+  const checkouts: any[] = []
   const query = (table: string): any => new Proxy({}, { get: (_t, name) => {
     const rows = table === 'buyers' ? [buyer] : []
     if (name === 'then') return (ok: any) => Promise.resolve({ data: rows, error: null }).then(ok)
@@ -80,7 +81,7 @@ function world(subscription: any, buyer: any = BUYER, locale = 'pt') {
     products: { retrieve: async () => ({ active: true }), create: record('products.create', { id: 'prod_2' }) },
     customers: { create: record('customers.create', { id: 'cus_1' }) },
     coupons: { create: record('coupons.create', { id: 'co_1' }) },
-    checkout: { sessions: { create: record('checkout.create', { url: 'https://checkout.example' }) } },
+    checkout: { sessions: { create: async (input: any) => { writes.push('checkout.create'); checkouts.push(input); return { url: 'https://checkout.example' } } } },
   }
   const deps: Record<string, unknown> = {
     react: React, 'react/jsx-runtime': nodeRequire('react/jsx-runtime'),
@@ -99,7 +100,7 @@ function world(subscription: any, buyer: any = BUYER, locale = 'pt') {
     '@/lib/lead-pricing': { readPricingCatalogOrDefault: async () => ({ lead: { packages: [] }, cold_lead: { packages: [] } }), coldStockByLanguage: async () => ({ pt: 0, es: 0 }) },
     './settings-form': { SettingsForm: () => null },
   }
-  return { deps, writes }
+  return { deps, writes, checkouts }
 }
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 async function page(file: string, subscription: any, buyer: any = BUYER, locale = 'pt') {
@@ -142,15 +143,16 @@ test('Créditos: grade de troca só aparece para quem renova; cortesia não diz 
   for (const file of Object.values(SCREENS)) {
     const apple = await page(file, null, { ...BUYER, crm_subscription_id: 'apple:200' })
     assert.match(apple, /Ajustes do iPhone/)
-    assert.doesNotMatch(apple, /portal|Trocar para este|Gerenciar ou cancelar/)
+    assert.match(apple, /Faturas e cartão/, 'complementos e faturas da Stripe continuam acessíveis')
+    assert.doesNotMatch(apple, /portal da assinatura|Trocar para este|Gerenciar ou cancelar/)
   }
 })
 
 test('servidor recusa a troca em assinatura cancelada sem mexer em nada', async () => {
   const change = async (subscription: any, plan: string, locale = 'pt') => {
-    const { deps, writes } = world(subscription, BUYER, locale)
+    const { deps, writes, checkouts } = world(subscription, BUYER, locale)
     const res: Response = await load('src/app/api/subscription/upgrade-checkout/route.ts', deps).POST(new Request('https://x', { method: 'POST', body: JSON.stringify({ plan }) }))
-    return { status: res.status, body: await res.json() as any, writes }
+    return { status: res.status, body: await res.json() as any, writes, checkouts }
   }
   for (const canceled of [portalCanceled, adminCanceled, endsLater]) for (const plan of ['mensal', 'anual']) {
     const { status, body, writes } = await change(canceled, plan)
@@ -169,6 +171,8 @@ test('servidor recusa a troca em assinatura cancelada sem mexer em nada', async 
   const up = await change(renewing, 'anual')
   assert.equal(up.status, 200)
   assert.ok(up.writes.includes('checkout.create'))
+  const minutes = (up.checkouts[0].expires_at - Date.now() / 1000) / 60 // a Stripe aceita de 30 min a 24 h
+  assert.ok(minutes > 55 && minutes < 65, String(minutes))
 })
 
 test('celular recebe a situação e esconde a troca; telas do dono dizem que não renova', async () => {
@@ -176,9 +180,9 @@ test('celular recebe a situação e esconde a troca; telas do dono dizem que nã
   const data = await (await load('src/app/api/m/credits/route.ts', deps).GET()).json() as any
   assert.deepEqual(data.subscription, { endsAt: PERIOD_END, nextCharge: null, endedAt: null })
   assert.equal(data.crm_plan_key, 'semestral')
-  const mobile = (d: any) => {
-    let first = true
-    const useState = (initial: any) => { const value = first ? d : initial; first = false; return [value, () => {}] }
+  const mobile = (d: any, native = false) => {
+    let n = 0 // ordem dos useState na tela: 0 = dados, 5 = está no aplicativo
+    const useState = (initial: any) => [[d, , , , , native][n++] ?? initial, () => {}]
     const Page = load('src/app/m/creditos/page.tsx', { ...deps, react: { ...React, useState, useEffect() {} }, '@/components/policy-check': { PolicyCheck: () => null } }).default
     return text(renderToStaticMarkup(React.createElement(Page)))
   }
@@ -198,7 +202,13 @@ test('celular recebe a situação e esconde a troca; telas do dono dizem que nã
     const html = mobile({ ...data, ...over })
     assert.match(html, words)
     assert.doesNotMatch(html, /Trocar de plano|Termina em|Gerenciar ou cancelar/)
+    const app = mobile({ ...data, ...over }, true)
+    assert.match(app, words)
+    assert.match(app, /Gerenciar assinatura no App Store/)
+    assert.doesNotMatch(app, /Sua assinatura está ativa|portal/)
   }
+  assert.match(mobile(data, true), /Termina em 23\/01\/2027 Renovação automática cancelada/)
+  assert.match(mobile({ ...data, subscription: subscriptionState(renewing) }, true), /Ativo Sua assinatura está ativa/)
 
   const panel = async (subscription: any) => text(renderToStaticMarkup(await load('src/components/admin/crm-subscribers-panel.tsx', world(subscription).deps).CrmSubscribersPanel()))
   assert.match(await panel(portalCanceled), /cancelada, termina 23\/01\/2027/)
@@ -206,5 +216,6 @@ test('celular recebe a situação e esconde a troca; telas do dono dizem que nã
   assert.match(await panel(renewing), /renova 23\/01\/2027/)
   assert.match(await panel(endsLater), /renova 23\/01\/2027 · termina 23\/07\/2027/)
   assert.match(await panel(ended), /encerrada em 05\/10\/2026/)
+  assert.match(await page('src/app/admin/revenue/page.tsx', portalCanceled), /cancelada, termina 23\/01\/2027/)
   assert.doesNotMatch(await panel(null), /renova|termina|encerrada/)
 })

@@ -156,7 +156,9 @@ test('aviso de renovação sai uma vez, só para quem renova em até 7 dias e é
   await sendRenewalNotices(db, stripe, send, NOW)
   assert.deepEqual(mails.map(mail => [mail.to, mail.key]), [['ana@example.com', `billing_email:renewal:sub_ok:${END}`]])
   assert.match(mails[0].subject, /14 de janeiro de 2027: \$99\.00/)
-  assert.match(mails[0].text, /Gerenciar ou cancelar/)
+  assert.match(mails[0].text, /portal da assinatura/)
+  await sendRenewalNotices(db, fakeStripe([live('sub_depois', { cancel_at: END + 90 * 86_400 })]), send, NOW)
+  assert.match(mails[1].text, /está cancelada e termina em .*2027\. Até lá ainda há cobrança/)
 })
 
 test('recibo sai uma vez por cobrança nova da Stripe, tenta de novo se falhar e nunca para compra antiga', async () => {
@@ -186,7 +188,7 @@ test('e-mails nos três idiomas trazem valor, nome na fatura e não deixam HTML 
     assert.doesNotMatch(receipt.html, /<b>Ana/)
     const last = renewalEmail({ name: 'Ana', plan: 'mensal', addon: null, amount: 99, renewsAt: END, endsAt: END + 90 * 86_400 }, locale)
     assert.match(last.text, /WhatsApp/)
-    assert.doesNotMatch(last.text, /não precisa fazer nada|nothing to do|no tienes que hacer nada|Gerenciar|Manage or|Gestionar/)
+    assert.doesNotMatch(last.text, /não precisa fazer nada|nothing to do|no tienes que hacer nada|uma cobrança|one charge|un cobro/)
   }
 })
 

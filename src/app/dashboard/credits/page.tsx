@@ -10,7 +10,7 @@ import { BuyButton } from './buy-button'
 import { CouponBox } from './coupon-box'
 import { PolicyCheck } from '@/components/policy-check'
 import { CrmPlansGrid } from '@/app/dashboard/planos/crm-plans-grid'
-import { isAppleSubscription, planChangeBlocked, renewalNotice, subscriptionDay, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
+import { planChangeBlocked, portalLabel, renewalNotice, subscriptionDay, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import { CrmChangePlan } from './crm-change-plan'
 import { getCrmPlan, CRM_PLAN_LIST } from '@/lib/crm-plans'
 import { BillingPortalButton } from '@/components/billing-portal-button'
@@ -154,12 +154,10 @@ export default async function CreditsPage({
               ) : (
                 <span className="px-4 py-2 rounded-xl text-[12px] font-bold" style={{ background: 'rgba(16,185,129,0.2)', color: '#34d399' }}>{L('Ativo', 'Active', 'Activo')}</span>
               )}
-              {!isAppleSubscription(buyer.crm_subscription_id) && <BillingPortalButton
+              <BillingPortalButton
                 returnPath="/dashboard/credits"
-                label={notice
-                  ? L('Abrir portal da assinatura', 'Open subscription portal', 'Abrir portal de suscripción')
-                  : L('Gerenciar ou cancelar', 'Manage or cancel', 'Gestionar o cancelar')}
-              />}
+                label={portalLabel(buyer.crm_subscription_id, subState, locale)}
+              />
             </div>
           </div>
           {endsAt ? (
