@@ -45,7 +45,7 @@ export async function GET() {
 
   // Plano exato do assinante ativo (só existe no metadata da assinatura Stripe)
   let crm_plan_key: string | null = null
-  let subscription: SubscriptionState | null = null // null também quando a Stripe não respondeu
+  let subscription: SubscriptionState | null = null // com id e sem isto, a Stripe não respondeu
   if (buyer.crm_subscription_status === 'active' && buyer.crm_subscription_id) {
     try {
       const sub = await getStripe().subscriptions.retrieve(buyer.crm_subscription_id)
@@ -61,6 +61,7 @@ export async function GET() {
     crm_plan: buyer.crm_plan || 'free',
     crm_subscription_status: buyer.crm_subscription_status || null,
     crm_plan_key,
+    crm_subscription_id: buyer.crm_subscription_id || null,
     subscription,
     history,
     teamPricing,

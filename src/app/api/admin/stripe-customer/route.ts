@@ -47,16 +47,17 @@ export async function GET(request: NextRequest) {
     out.subscriptions = subs.data.map((s: any) => {
       const price = s.items?.data?.[0]?.price
       const rec = price?.recurring
-      const { endsAt, nextCharge } = subscriptionState(s)
+      const { endsAt, nextCharge, endedAt } = subscriptionState(s)
+      const end = endsAt ?? endedAt
       return {
         id: s.id, status: s.status,
         created: new Date(s.created * 1000).toISOString(),
         proxima_cobranca: nextCharge ? new Date(nextCharge * 1000).toISOString() : null,
-        termina_em: endsAt ? new Date(endsAt * 1000).toISOString() : null,
+        termina_em: end ? new Date(end * 1000).toISOString() : null,
         interval: rec?.interval || null,
         interval_count: rec?.interval_count || null,
         valor: price?.unit_amount != null ? price.unit_amount / 100 : null,
-        renova_automatico: !!nextCharge,
+        renova_automatico: !!nextCharge || end == null, // cartão recusado (past_due) sem cancelamento ainda pode cobrar
       }
     })
   } catch (e: any) { out.subs_error = e?.message }

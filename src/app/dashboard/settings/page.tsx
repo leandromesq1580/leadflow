@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { SettingsForm } from './settings-form'
 import { BillingPortalButton } from '@/components/billing-portal-button'
-import { renewalNotice, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
+import { isAppleSubscription, renewalNotice, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import { getStripe } from '@/lib/stripe'
 import { getLocale } from '@/lib/locale'
 
@@ -86,13 +86,13 @@ export default async function SettingsPage() {
                     )}
               </p>
             </div>
-            <BillingPortalButton
+            {!isAppleSubscription(buyer.crm_subscription_id) && <BillingPortalButton
               returnPath="/dashboard/settings"
               label={notice
                 ? L('Abrir portal da assinatura', 'Open subscription portal', 'Abrir portal de suscripción')
                 : L('Gerenciar ou cancelar', 'Manage or cancel', 'Gestionar o cancelar')}
               className="shrink-0 px-4 py-2.5 rounded-xl text-[12px] font-extrabold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50"
-            />
+            />}
           </div>
         </section>
       )}

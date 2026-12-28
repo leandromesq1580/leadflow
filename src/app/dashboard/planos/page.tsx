@@ -4,7 +4,7 @@ import { getLocale } from '@/lib/locale'
 import { createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { BillingPortalButton } from '@/components/billing-portal-button'
-import { renewalNotice, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
+import { isAppleSubscription, renewalNotice, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import { getStripe } from '@/lib/stripe'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
@@ -53,13 +53,13 @@ export default async function PlanosPage() {
             )}
           </p>
           <div className="flex flex-col sm:flex-row gap-3 mt-6">
-            <BillingPortalButton
+            {!isAppleSubscription(buyer.crm_subscription_id) && <BillingPortalButton
               returnPath="/dashboard/planos"
               label={notice
                 ? L('Abrir portal da assinatura', 'Open subscription portal', 'Abrir portal de suscripción')
                 : L('Gerenciar ou cancelar assinatura', 'Manage or cancel subscription', 'Gestionar o cancelar suscripción')}
               className="px-5 py-3 rounded-xl text-[13px] font-extrabold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50"
-            />
+            />}
             <Link href="/dashboard/credits" className="px-5 py-3 rounded-xl text-[13px] font-bold text-center" style={{ background: 'var(--bg-soft)', color: 'var(--fg-secondary)', border: '1px solid var(--border)' }}>
               {L('Ver cobrança e histórico', 'View billing and history', 'Ver cobros e historial')}
             </Link>

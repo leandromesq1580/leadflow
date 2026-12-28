@@ -19,14 +19,15 @@ const renewing = sub()
 const portalCanceled = sub({ cancel_at: PERIOD_END }) // como o portal grava, conferido na Stripe em 28/12/2026
 const adminCanceled = sub({ cancel_at_period_end: true })
 const endsLater = sub({ cancel_at: day('2027-07-23') }) // caso Ivone: término depois da próxima cobrança
+const ended = sub({ status: 'canceled', ended_at: day('2026-10-05'), cancel_at: day('2026-10-05') }) // virou cortesia depois, com o id antigo na conta
 
 test('cancelamento do portal, do admin e com término futuro são lidos corretamente', () => {
-  assert.deepEqual(subscriptionState(renewing), { endsAt: null, nextCharge: PERIOD_END })
-  assert.deepEqual(subscriptionState(portalCanceled), { endsAt: PERIOD_END, nextCharge: null })
-  assert.deepEqual(subscriptionState(adminCanceled), { endsAt: PERIOD_END, nextCharge: null })
-  assert.deepEqual(subscriptionState(endsLater), { endsAt: day('2027-07-23'), nextCharge: PERIOD_END })
-  assert.deepEqual(subscriptionState(sub({ status: 'canceled', ended_at: day('2026-12-01') })), { endsAt: day('2026-12-01'), nextCharge: null })
-  assert.deepEqual(subscriptionState(sub({ items: { data: [] }, current_period_end: PERIOD_END })), { endsAt: null, nextCharge: PERIOD_END })
+  assert.deepEqual(subscriptionState(renewing), { endsAt: null, nextCharge: PERIOD_END, endedAt: null })
+  assert.deepEqual(subscriptionState(portalCanceled), { endsAt: PERIOD_END, nextCharge: null, endedAt: null })
+  assert.deepEqual(subscriptionState(adminCanceled), { endsAt: PERIOD_END, nextCharge: null, endedAt: null })
+  assert.deepEqual(subscriptionState(endsLater), { endsAt: day('2027-07-23'), nextCharge: PERIOD_END, endedAt: null })
+  assert.deepEqual(subscriptionState(sub({ status: 'canceled', ended_at: day('2026-12-01') })), { endsAt: null, nextCharge: null, endedAt: day('2026-12-01') })
+  assert.deepEqual(subscriptionState(sub({ items: { data: [] }, current_period_end: PERIOD_END })), { endsAt: null, nextCharge: PERIOD_END, endedAt: null })
   assert.equal(nextRenewal(renewing), PERIOD_END)
   assert.equal(nextRenewal(endsLater), PERIOD_END)
   for (const s of [portalCanceled, adminCanceled, sub({ status: 'past_due' }), sub({ status: 'trialing' })]) assert.equal(nextRenewal(s), null)
@@ -42,6 +43,8 @@ test('texto diz a verdade nos três idiomas, inclusive quando não sabemos', () 
   assert.match(later.detail, /ainda há cobrança: a próxima é em 23\/01\/2027/)
   assert.match(renewalNotice('sub_1', null, 'pt')!.title, /Não conseguimos consultar/)
   assert.match(renewalNotice('apple:123', null, 'pt')!.detail, /Ajustes do iPhone/)
+  for (const id of [null, undefined, '']) assert.match(renewalNotice(id, null, 'pt')!.title, /Sem cobrança automática/)
+  assert.match(renewalNotice('sub_1', subscriptionState(ended), 'pt')!.title, /Sem cobrança automática/)
   for (const locale of ['pt', 'en', 'es'] as const) assert.match(planChangeBlocked(PERIOD_END, locale), /2027/)
 })
 
@@ -82,7 +85,7 @@ function world(subscription: any, buyer: any = BUYER, locale = 'pt') {
   const deps: Record<string, unknown> = {
     react: React, 'react/jsx-runtime': nodeRequire('react/jsx-runtime'),
     'next/server': { NextResponse: Response },
-    'next/link': ({ children, href }: any) => React.createElement('a', { href }, children),
+    'next/link': ({ children, ...props }: any) => React.createElement('a', props, children),
     'next/navigation': { redirect: (to: string) => { throw new Error(`redirect ${to}`) }, useRouter: () => ({ push() {} }) },
     '@/lib/stripe': { getStripe: () => stripe },
     '@/lib/locale': { getLocale: async () => locale },
@@ -128,10 +131,19 @@ test('Créditos: grade de troca só aparece para quem renova; cortesia não diz 
   assert.match(await page(SCREENS.creditos, renewing), /Trocar para este/)
   const canceled = await page(SCREENS.creditos, portalCanceled)
   assert.doesNotMatch(canceled, /Trocar para este/)
-  assert.match(canceled, /não dá para trocar de plano/)
-  const courtesy = await page(SCREENS.creditos, null, { ...BUYER, crm_subscription_id: null })
-  assert.match(courtesy, /Sem cobrança automática/)
-  assert.doesNotMatch(courtesy, /Renovação automática ativa/)
+  assert.match(canceled, /cancelada não troca de plano/)
+  assert.match(canceled, /Abrir portal da assinatura/)
+  const courtesies = [await page(SCREENS.creditos, null, { ...BUYER, crm_subscription_id: null })]
+  for (const file of Object.values(SCREENS)) courtesies.push(await page(file, ended))
+  for (const html of courtesies) {
+    assert.match(html, /Sem cobrança automática/)
+    assert.doesNotMatch(html, /Renovação automática ativa|Trocar para este|2026|reative no portal/)
+  }
+  for (const file of Object.values(SCREENS)) {
+    const apple = await page(file, null, { ...BUYER, crm_subscription_id: 'apple:200' })
+    assert.match(apple, /Ajustes do iPhone/)
+    assert.doesNotMatch(apple, /portal|Trocar para este|Gerenciar ou cancelar/)
+  }
 })
 
 test('servidor recusa a troca em assinatura cancelada sem mexer em nada', async () => {
@@ -144,10 +156,13 @@ test('servidor recusa a troca em assinatura cancelada sem mexer em nada', async 
     const { status, body, writes } = await change(canceled, plan)
     assert.equal(status, 409)
     assert.equal(body.code, 'SUBSCRIPTION_CANCELED')
-    assert.match(body.error, /não dá para trocar de plano/)
+    assert.match(body.error, /cancelada não troca de plano/)
     assert.deepEqual(writes, [])
   }
-  assert.match((await change(portalCanceled, 'mensal', 'en')).body.error, /can’t be changed/)
+  assert.match((await change(portalCanceled, 'mensal', 'en')).body.error, /can’t change plans/)
+  const apple = world(null, { ...BUYER, crm_subscription_id: 'apple:200' })
+  const refused: Response = await load('src/app/api/subscription/upgrade-checkout/route.ts', apple.deps).POST(new Request('https://x', { method: 'POST', body: '{"plan":"mensal"}' }))
+  assert.deepEqual([refused.status, apple.writes], [400, []])
   const down = await change(renewing, 'mensal')
   assert.deepEqual([down.status, down.body.switched], [200, true])
   assert.ok(down.writes.includes('subscriptions.update'))
@@ -159,7 +174,7 @@ test('servidor recusa a troca em assinatura cancelada sem mexer em nada', async 
 test('celular recebe a situação e esconde a troca; telas do dono dizem que não renova', async () => {
   const { deps } = world(portalCanceled)
   const data = await (await load('src/app/api/m/credits/route.ts', deps).GET()).json() as any
-  assert.deepEqual(data.subscription, { endsAt: PERIOD_END, nextCharge: null })
+  assert.deepEqual(data.subscription, { endsAt: PERIOD_END, nextCharge: null, endedAt: null })
   assert.equal(data.crm_plan_key, 'semestral')
   const mobile = (d: any) => {
     let first = true
@@ -169,15 +184,27 @@ test('celular recebe a situação e esconde a troca; telas do dono dizem que nã
   }
   const canceled = mobile(data)
   assert.match(canceled, /Renovação automática cancelada/)
-  assert.match(canceled, /não dá para trocar de plano/)
+  assert.match(canceled, /cancelada não troca de plano/)
   assert.doesNotMatch(canceled, /Atual\b/)
   const active = mobile({ ...data, subscription: subscriptionState(renewing) })
   assert.match(active, /Trocar de plano/)
   assert.doesNotMatch(active, /cancelada/)
+  for (const [over, words] of [
+    [{ subscription: null }, /Não conseguimos consultar/], // a Stripe não respondeu
+    [{ subscription: subscriptionState(ended) }, /Sem cobrança automática/],
+    [{ subscription: null, crm_subscription_id: null }, /Sem cobrança automática/],
+    [{ subscription: null, crm_subscription_id: 'apple:200' }, /Ajustes do iPhone/],
+  ] as const) {
+    const html = mobile({ ...data, ...over })
+    assert.match(html, words)
+    assert.doesNotMatch(html, /Trocar de plano|Termina em|Gerenciar ou cancelar/)
+  }
 
   const panel = async (subscription: any) => text(renderToStaticMarkup(await load('src/components/admin/crm-subscribers-panel.tsx', world(subscription).deps).CrmSubscribersPanel()))
   assert.match(await panel(portalCanceled), /cancelada, termina 23\/01\/2027/)
   assert.doesNotMatch(await panel(portalCanceled), /renova /)
   assert.match(await panel(renewing), /renova 23\/01\/2027/)
   assert.match(await panel(endsLater), /renova 23\/01\/2027 · termina 23\/07\/2027/)
+  assert.match(await panel(ended), /encerrada em 05\/10\/2026/)
+  assert.doesNotMatch(await panel(null), /renova|termina|encerrada/)
 })

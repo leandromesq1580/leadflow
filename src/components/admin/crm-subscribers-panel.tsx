@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getStripe } from '@/lib/stripe'
-import { subscriptionState } from '@/lib/subscription-state'
+import { adminRenewalText, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import Link from 'next/link'
 
 /**
@@ -19,24 +19,19 @@ export async function CrmSubscribersPanel() {
   const courtesy = pro.filter(b => !(!!b.crm_subscription_id && b.crm_subscription_status === 'active'))
 
   // Datas reais no Stripe (crm_expires_at do banco esta NULL). period_start = ultimo pgto.
-  const subDates: Record<string, { paid: number | null; renews: number | null; ends: number | null }> = {}
+  const subDates: Record<string, { paid: number | null; state: SubscriptionState | null }> = {}
   try {
     const stripe = getStripe()
     const rows = await Promise.all(payers.map(async (b) => {
       try {
         const s: any = await stripe.subscriptions.retrieve(b.crm_subscription_id)
         const it = s.items?.data?.[0] || {}
-        const state = subscriptionState(s)
-        return { id: b.id, paid: s.current_period_start ?? it.current_period_start ?? null, renews: state.nextCharge, ends: state.endsAt }
-      } catch { return { id: b.id, paid: null, renews: null, ends: null } }
+        return { id: b.id, paid: s.current_period_start ?? it.current_period_start ?? null, state: subscriptionState(s) }
+      } catch { return { id: b.id, paid: null, state: null } }
     }))
-    for (const r of rows) subDates[r.id] = { paid: r.paid, renews: r.renews, ends: r.ends }
+    for (const r of rows) subDates[r.id] = { paid: r.paid, state: r.state }
   } catch {}
   const fmtTs = (ts: number | null) => ts ? new Date(ts * 1000).toLocaleDateString('pt-BR', { timeZone: 'America/New_York' }) : null
-  const renewalText = (id: string) => {
-    const { renews = null, ends = null } = subDates[id] || {}
-    return [renews && `renova ${fmtTs(renews)}`, ends && `${renews ? 'termina' : 'cancelada, termina'} ${fmtTs(ends)}`].filter(Boolean).join(' · ')
-  }
 
   // Sempre do mais recente pro mais antigo
   payers.sort((a, b) => (subDates[b.id]?.paid ?? 0) - (subDates[a.id]?.paid ?? 0) || new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
@@ -61,7 +56,7 @@ export async function CrmSubscribersPanel() {
               </div>
               <div className="text-right hidden sm:block flex-shrink-0">
                 <p className="text-[11px] font-semibold" style={{ color: 'var(--fg-secondary)' }}>{fmtTs(subDates[b.id]?.paid ?? null) ? `pgto ${fmtTs(subDates[b.id]?.paid ?? null)}` : '—'}</p>
-                <p className="text-[10px]" style={{ color: 'var(--fg-muted)' }}>{renewalText(b.id)}</p>
+                <p className="text-[10px]" style={{ color: 'var(--fg-muted)' }}>{adminRenewalText(subDates[b.id]?.state)}</p>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase flex-shrink-0" style={{ background: 'var(--ok-line)', color: '#15803d' }}>Paga $99/mês</span>
             </Link>

@@ -5,7 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getCrmPlan, CRM_PLAN_LIST } from '@/lib/crm-plans'
 import { hasAcceptedCurrentPolicy } from '@/lib/policies'
 import { getLocale } from '@/lib/locale'
-import { planChangeBlocked, subscriptionState } from '@/lib/subscription-state'
+import { isAppleSubscription, planChangeBlocked, renewalNotice, subscriptionState } from '@/lib/subscription-state'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
 import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
@@ -47,6 +47,8 @@ export async function POST(request: NextRequest) {
     if (buyer.crm_subscription_status !== 'active' || !buyer.crm_subscription_id) {
       return NextResponse.json({ error: 'Sem assinatura ativa pra trocar. Assine um plano primeiro.' }, { status: 400 })
     }
+
+    if (isAppleSubscription(buyer.crm_subscription_id)) return NextResponse.json({ error: renewalNotice(buyer.crm_subscription_id, null, await getLocale())!.detail }, { status: 400 })
 
     const stripe = getStripe()
     const sub = await stripe.subscriptions.retrieve(buyer.crm_subscription_id)
@@ -111,6 +113,7 @@ export async function POST(request: NextRequest) {
       metadata: { buyer_id: buyer.id, product_type: 'crm_pro', product_description: `Upgrade CRM Pro — ${plan.label}`, plan: plan.key, kind: 'crm_upgrade', old_subscription_id: sub.id, ...policyMetadata },
       ...stripeFraudGuards,
       consent_collection: stripeTermsConsent,
+      expires_at: Math.floor(Date.now() / 1000) + 3600, // o padrão é 24 h: daria tempo de cancelar e pagar a troca depois
       success_url: 'https://lead4producers.com/dashboard/credits?upgraded=1',
       cancel_url: 'https://lead4producers.com/dashboard/credits?cancelled=true',
     })

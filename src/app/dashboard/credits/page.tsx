@@ -10,7 +10,7 @@ import { BuyButton } from './buy-button'
 import { CouponBox } from './coupon-box'
 import { PolicyCheck } from '@/components/policy-check'
 import { CrmPlansGrid } from '@/app/dashboard/planos/crm-plans-grid'
-import { planChangeBlocked, renewalNotice, subscriptionDay, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
+import { isAppleSubscription, planChangeBlocked, renewalNotice, subscriptionDay, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import { CrmChangePlan } from './crm-change-plan'
 import { getCrmPlan, CRM_PLAN_LIST } from '@/lib/crm-plans'
 import { BillingPortalButton } from '@/components/billing-portal-button'
@@ -98,7 +98,7 @@ export default async function CreditsPage({
   const currentPlanLabel = currentPlanKey && planLabelI18n[currentPlanKey] && locale !== 'pt'
     ? (locale === 'en' ? planLabelI18n[currentPlanKey][0] : planLabelI18n[currentPlanKey][1])
     : rawPlanLabel
-  const notice = isActiveSub && buyer.crm_subscription_id ? renewalNotice(buyer.crm_subscription_id, subState, locale) : null
+  const notice = isActiveSub ? renewalNotice(buyer.crm_subscription_id, subState, locale) : null
   const endsAt = subState?.endsAt ?? null
   const localizedPlanLabel = (key: string) => {
     const plan = getCrmPlan(key)
@@ -146,7 +146,6 @@ export default async function CreditsPage({
               <p className="text-[20px] font-extrabold" style={{ color: '#fff' }}>CRM Pro{currentPlanLabel ? ` — ${currentPlanLabel}` : ''}</p>
               <p className="text-[12px] mt-1" style={{ color: 'rgba(255,255,255,0.5)' }}>{notice
                 ? `${notice.title}. ${notice.detail}`
-                : !buyer.crm_subscription_id ? L('Sem cobrança automática', 'No automatic billing', 'Sin cobro automático')
                 : L('Renovação automática ativa · cancele a próxima cobrança quando quiser', 'Automatic renewal active · cancel the next charge anytime', 'Renovación automática activa · cancela el próximo cobro cuando quieras')}</p>
             </div>
             <div className="flex items-center gap-3">
@@ -155,18 +154,20 @@ export default async function CreditsPage({
               ) : (
                 <span className="px-4 py-2 rounded-xl text-[12px] font-bold" style={{ background: 'rgba(16,185,129,0.2)', color: '#34d399' }}>{L('Ativo', 'Active', 'Activo')}</span>
               )}
-              <BillingPortalButton
+              {!isAppleSubscription(buyer.crm_subscription_id) && <BillingPortalButton
                 returnPath="/dashboard/credits"
-                label={L('Gerenciar ou cancelar', 'Manage or cancel', 'Gestionar o cancelar')}
-              />
+                label={notice
+                  ? L('Abrir portal da assinatura', 'Open subscription portal', 'Abrir portal de suscripción')
+                  : L('Gerenciar ou cancelar', 'Manage or cancel', 'Gestionar o cancelar')}
+              />}
             </div>
           </div>
-          {buyer.crm_subscription_id && endsAt ? (
+          {endsAt ? (
             <div className="rounded-2xl p-5" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
               <h2 className="text-[16px] font-bold mb-1" style={{ color: 'var(--fg)' }}>{L('Trocar de plano', 'Change plan', 'Cambiar de plan')}</h2>
               <p className="text-[13px] leading-relaxed" style={{ color: 'var(--fg-secondary)' }}>{planChangeBlocked(endsAt, locale)}</p>
             </div>
-          ) : buyer.crm_subscription_id ? (
+          ) : !notice && (
             <>
               <h2 className="text-[16px] font-bold mb-1" style={{ color: 'var(--fg)' }}>{L('Trocar de plano', 'Change plan', 'Cambiar de plan')}</h2>
               <p className="text-[13px] mb-4" style={{ color: 'var(--fg-secondary)' }}>{L(
@@ -176,12 +177,6 @@ export default async function CreditsPage({
               )}</p>
               <CrmChangePlan currentPlan={currentPlanKey} />
             </>
-          ) : (
-            <p className="text-[13px]" style={{ color: 'var(--fg-secondary)' }}>{L(
-              'Seu CRM Pro é cortesia / gerenciado manualmente — sem cobrança nem troca de plano por aqui.',
-              'Your CRM Pro is complimentary / manually managed — no billing or plan changes here.',
-              'Tu CRM Pro es cortesía / administrado manualmente — sin cobros ni cambios de plan por aquí.'
-            )}</p>
           )}
         </div>
       ) : (

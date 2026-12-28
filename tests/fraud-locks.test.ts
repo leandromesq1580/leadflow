@@ -184,6 +184,9 @@ test('e-mails nos três idiomas trazem valor, nome na fatura e não deixam HTML 
       assert.match(mail.text, /\$99\.00/); assert.match(mail.text, /LEAD4PRODUCERS/); assert.match(mail.text, new RegExp(word)); assert.match(mail.text, /dashboard\/credits/)
     }
     assert.doesNotMatch(receipt.html, /<b>Ana/)
+    const last = renewalEmail({ name: 'Ana', plan: 'mensal', addon: null, amount: 99, renewsAt: END, endsAt: END + 90 * 86_400 }, locale)
+    assert.match(last.text, /WhatsApp/)
+    assert.doesNotMatch(last.text, /não precisa fazer nada|nothing to do|no tienes que hacer nada|Gerenciar|Manage or|Gestionar/)
   }
 })
 
