@@ -1,3 +1,4 @@
+import { commercialPhone, consentRows, rollout, ticketHeaders } from './wdt-rollout'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 /**
@@ -42,7 +43,8 @@ export function jarvisConfig(env: Env): JarvisConfig {
   // Trava de segurança de teste/preview: com a lista preenchida, só liga para esses números.
   const allowed = (env.JARVIS_CALL_ALLOWED_PHONES || '').split(',').map(s => s.replace(/\D/g, '')).filter(Boolean)
   return {
-    enabled: (env.JARVIS_CALL_ENABLED || '').trim() === '1',
+    enabled: (env.JARVIS_CALL_ENABLED || '').trim() === '1' &&
+      (!env.WDT_CONSENT_FROM || (!!rollout(env) && baseUrl===DEFAULT_JARVIS_BASE_URL)),
     token: token || null,
     baseUrl,
     sequenceId: UUID.test(seq) ? seq : FOLLOWUP_SEQUENCE_ID,
@@ -89,6 +91,16 @@ export function nextCallWindowStart(now: Date): Date {
   const target = p.hour < CALL_WINDOW.startHour ? today : today + 86_400_000
   const t = new Date(target)
   return nyWallToInstant(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), CALL_WINDOW.startHour)
+}
+
+// No reliable recipient time zone is captured. Use the shared US window for non-pilot calls.
+export function nextCommercialWindow(now:Date) {
+  const next=nextCallWindowStart(now)
+  const h=Number(new Intl.DateTimeFormat('en-US',{timeZone:'Pacific/Honolulu',hourCycle:'h23',hour:'2-digit'}).format(next))
+  if (h>=9) return next
+  const start=new Date(next)
+  start.setUTCHours(19,0,0,0)
+  return start
 }
 
 const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado']
@@ -201,13 +213,13 @@ const scrub = (v: unknown): string | null =>
 const NEVER_REACHED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'])
 
 export async function requestJarvisCall(
-  cfg: JarvisConfig, input: { phone: string; name: string | null; now: Date }, fetchImpl: FetchLike = fetch,
+  cfg: JarvisConfig, input: { phone: string; name: string | null; now: Date; bridgeKey?:string }, fetchImpl: FetchLike = fetch,
 ): Promise<CallResult> {
   if (!cfg.token) return { kind: 'not_called', outcome: 'no_token', response: {} }
   // Only the rollout selector can switch the script AND scheduler on together.
   // Never suppress or add a call based on this flag. Missing/malformed = previous flow.
   const rollout = cfg.liveScheduling || ''
-  const live = rollout === 'all' || (/^\+[1-9]\d{7,14}$/.test(rollout) && rollout === input.phone)
+  const live = !!input.bridgeKey || rollout === 'all' || (/^\+[1-9]\d{7,14}$/.test(rollout) && rollout === input.phone)
   const body = JSON.stringify({
     tool_name: 'make_call',
     parameters: {
@@ -220,7 +232,7 @@ export async function requestJarvisCall(
   try {
     res = await fetchImpl(`${cfg.baseUrl}/api/tools/execute`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, // sem Origin
+      headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json', ...ticketHeaders(input.bridgeKey,body) }, // sem Origin
       body, redirect: 'manual', signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
     })
   } catch (err) {
@@ -252,7 +264,7 @@ export async function requestJarvisCall(
 
 // ───────────────────────── Armazenamento ─────────────────────────
 
-export type JarvisLead = { name: string | null; phone: string | null; assignedTo: string | null }
+export type JarvisLead = { consentedAt?:string; name: string | null; phone: string | null; assignedTo: string | null }
 export type FinishInput = { leadId: string; sequenceId: string; status: 'called' | 'failed' | 'uncertain'; outcome: string; callId: string | null; response: Record<string, unknown>; followupSeconds: number | null }
 export interface JarvisStore {
   getLead(leadId: string): Promise<JarvisLead | null>
@@ -280,7 +292,13 @@ export function supabaseJarvisStore(db: Db = createAdminClient()): JarvisStore {
         const phone = '+' + String(data.phone || '').replace(/\D/g, '')
         if (await rpc('wdt_initial_allowed', { p_lead: leadId, p_phone: phone }) !== true) return null
       }
-      return data ? { name: data.name ?? null, phone: data.phone ?? null, assignedTo: data.assigned_to ?? null } : null
+      if (!data) return null
+      const lead={name:data.name ?? null, phone:data.phone ?? null, assignedTo:data.assigned_to ?? null}
+      if (rollout(process.env) && data.assigned_to===WDT_BUYER_ID) {
+        const [proof]=await consentRows(db,[leadId],process.env)
+        if (proof && proof.phone===data.phone) return {...lead,consentedAt:proof.consentedAt}
+      }
+      return lead
     },
     async enqueue(a) {
       return (await rpc('enqueue_jarvis_call', { p_lead: a.leadId, p_buyer: a.buyerId, p_due: a.dueAt.toISOString(), p_sequence: a.sequenceId, p_hold_until: a.holdUntil.toISOString() })) === true
@@ -327,9 +345,9 @@ export async function enqueueJarvisCall(created: { leadId: string; buyerId: stri
     if (!lead || lead.assignedTo !== created.buyerId) return { enqueued: false, reason: 'lead_not_found' }
     const digits = (lead.phone || '').replace(/\D/g, '')
     if (!E164.test(`+${digits}`)) return { enqueued: false, reason: 'invalid_phone' }
-    if (cfg.allowedDigits && !cfg.allowedDigits.includes(digits)) return { enqueued: false, reason: 'phone_not_allowed' }
+    if (cfg.allowedDigits && !cfg.allowedDigits.includes(digits) && !(cfg.baseUrl===DEFAULT_JARVIS_BASE_URL && commercialPhone(lead,deps.env,deps.now()))) return { enqueued: false, reason: 'phone_not_allowed' }
     const now = deps.now()
-    const dueAt = nextCallWindowStart(now)
+    const dueAt = cfg.allowedDigits && !cfg.allowedDigits.includes(digits) ? nextCommercialWindow(now) : nextCallWindowStart(now)
     const holdUntil = new Date(dueAt.getTime() + FOLLOWUP_AFTER_CALL_SECONDS * 1000)
     const ok = await deps.store.enqueue({ leadId: created.leadId, buyerId: created.buyerId, sequenceId: cfg.sequenceId, dueAt, holdUntil })
     return { enqueued: ok, reason: ok ? (dueAt.getTime() > now.getTime() ? 'scheduled_next_window' : 'queued') : 'already_queued' }
@@ -348,8 +366,11 @@ export async function attemptJarvisCall(leadId: string, deps: JarvisDeps): Promi
   try {
     if (!cfg.enabled || !cfg.token) return 'disabled'
     const now = deps.now()
-    if (!inCallWindow(now)) {
-      const dueAt = nextCallWindowStart(now)
+    const checkWindow=rollout(deps.env) && inCallWindow(now) && nextCommercialWindow(now)>now
+    const candidate=checkWindow ? await deps.store.getLead(leadId) : null
+    const tooEarly=candidate && !cfg.allowedDigits?.includes((candidate.phone||'').replace(/\D/g,''))
+    if (!inCallWindow(now) || tooEarly) {
+      const dueAt = tooEarly ? nextCommercialWindow(now) : nextCallWindowStart(now)
       await deps.store.defer({ leadId, sequenceId: cfg.sequenceId, dueAt, holdUntil: new Date(dueAt.getTime() + FOLLOWUP_AFTER_CALL_SECONDS * 1000) })
       return 'deferred'
     }
@@ -362,6 +383,9 @@ export async function attemptJarvisCall(leadId: string, deps: JarvisDeps): Promi
     let result: CallResult
     if (!lead || lead.assignedTo !== WDT_BUYER_ID || !E164.test(`+${digits}`)) {
       result = { kind: 'not_called', outcome: 'invalid_lead', response: {} }
+    } else if (cfg.allowedDigits && !cfg.allowedDigits.includes(digits) && cfg.baseUrl===DEFAULT_JARVIS_BASE_URL && commercialPhone(lead,deps.env,now)) {
+      if (nextCommercialWindow(now)>now) result={kind:'not_called',outcome:'outside_window',response:{}}
+      else result=await requestJarvisCall(cfg,{phone:`+${digits}`,name:lead.name,now,bridgeKey:deps.env.WDT_BRIDGE_KEY},deps.fetch)
     } else if (cfg.allowedDigits && !cfg.allowedDigits.includes(digits)) {
       result = { kind: 'not_called', outcome: 'phone_not_allowed', response: {} }
     } else {

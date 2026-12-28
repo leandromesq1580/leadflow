@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import { jarvisConfig, DEFAULT_JARVIS_BASE_URL, safeFirstName, inCallWindow } from './jarvis-call'
 import type { Env } from './wdt-voice'
 
-type Rpc = { rpc(name:string,args:Record<string,unknown>): PromiseLike<{data:unknown,error?:unknown}> }
+import {commercialPhone,rollout,ticketHeaders,type ConsentRow} from './wdt-rollout'
+
+type Rpc = { pendingConsent?:()=>Promise<ConsentRow[]>; rpc(name:string,args:Record<string,unknown>): PromiseLike<{data:unknown,error?:unknown}> }
 type Job = { token:string; phone:string; name?:string; call_id:string }
 type Transport = (url:string,init:RequestInit)=>Promise<Response>
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -60,12 +62,21 @@ export async function runFollowup(db:Rpc, env:Env, send:Transport=fetch, now=new
   }
   // Piloto somente EUA; janela conservadora comum inclusive Havaí, 14–19h59 Eastern no inverno; 15–19h59 no verão.
   const localHour=Number(new Intl.DateTimeFormat('en-US',{timeZone:'Pacific/Honolulu',hour:'2-digit',hourCycle:'h23'}).format(now))
+  const commercial=new Set<string>()
+  if (phones.length && rollout(env) && db.pendingConsent) {
+    for (const row of await db.pendingConsent()) {
+      const phone=commercialPhone(row,env,now)
+      if (phone && !phones.includes(phone)) { phones.push(phone);commercial.add(phone) }
+    }
+  }
   const job=await rpc('wdt_claim',{p_phones:phones,p_open:!!phones.length && inCallWindow(now) && localHour>=9,p_literal:env.WDT_VOICE_V1_TEXT}) as Job|null
   if(!job)return 'idle'
   let id:string|null=null
   if(phones.includes(job.phone))try{
     const parameters={to:job.phone,contact_name:safeFirstName(job.name),scheduling:true,lead_origin:'followup_no_answer',reason:'Retorno autorizado do cadastro WDT. Pergunte se ainda tem interesse no agente de vendas nos Estados Unidos. Ofereça uma demonstração e pergunte se tem empresa nos EUA e qual seu maior desafio. Respeite a recusa.'}
-    const r=await send(`${cfg.baseUrl}/api/tools/execute`,{...req,method:'POST',body:JSON.stringify({tool_name:'make_call',parameters})})
+    const payload=JSON.stringify({tool_name:'make_call',parameters})
+    const signed=ticketHeaders(commercial.has(job.phone)?env.WDT_BRIDGE_KEY:undefined,payload)
+    const r=await send(`${cfg.baseUrl}/api/tools/execute`,{...req,headers:{...headers,...signed},method:'POST',body:payload})
     const body=r.ok?obj(await r.json()):{}, result=obj(body.result)
     if(body.success===true && result.called===true && typeof result.call_id==='string' && uuid.test(result.call_id))id=result.call_id
   }catch{/* POST ambíguo: não repetir. */}
