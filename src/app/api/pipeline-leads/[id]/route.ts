@@ -4,10 +4,13 @@ import { runAutomations } from '@/lib/automation-engine'
 import { autoEnrollByStage, cancelEnrollmentsForStage, processSequencesForLead } from '@/lib/sequence-engine'
 import { atorDaSessao, podeOperarQuadro, registraMovimento } from '@/lib/pipeline-guard'
 
+import { followupConfig } from '@/lib/wdt-followup'
+import { WDT, SALES, NO_ANSWER } from '@/lib/wdt-voice'
+
 /** PATCH /api/pipeline-leads/[id] — move lead to different stage */
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const { stage_id, position } = await request.json()
+  const { stage_id, position, manual_drag_from } = await request.json()
   const db = createAdminClient()
 
   // 🔒 Trava do incidente 2026-08-14: sessão + dono do quadro (ou admin/agência).
@@ -28,8 +31,16 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (stage_id !== undefined) update.stage_id = stage_id
   if (position !== undefined) update.position = position
 
-  const { data, error } = await db.from('pipeline_leads').update(update).eq('id', id).select().single()
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const { phones } = followupConfig(process.env)
+  const targeted = phones.length > 0 && stage_id === NO_ANSWER && donoDoQuadro === WDT
+    && alvo.pipeline_id === SALES && !ator.memberId && ator.buyerId === WDT && !!manual_drag_from
+  if (targeted && (manual_drag_from !== prevStageId || prevStageId === stage_id)) {
+    return NextResponse.json({ error: 'Card alterado; recarregue o quadro.' }, { status: 409 })
+  }
+  const { data, error } = targeted
+    ? await db.rpc('wdt_manual_move', { p_card:id, p_old:prevStageId, p_position:0, p_actor:ator.authUserId, p_phones:phones })
+    : await db.from('pipeline_leads').update(update).eq('id', id).select().single()
+  if (error) return NextResponse.json({ error: targeted ? 'Falha ao mover o card' : error.message }, { status: 500 })
 
   if (stage_id && stage_id !== prevStageId) {
     registraMovimento(db, {
@@ -73,7 +84,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         .is('completed_at', null)
     }
 
-    if (buyerId) {
+    if (buyerId && !targeted) {
       runAutomations([buyerId]).catch(err => console.error('[Automation trigger] Error:', err))
 
       // Cancela sequences ATIVAS cujo trigger era o stage de ONDE o lead saiu

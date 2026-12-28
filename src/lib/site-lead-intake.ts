@@ -1,3 +1,4 @@
+import { authorizedVoice, SALES, WDT } from './wdt-voice'
 import { createHash, timingSafeEqual } from 'node:crypto'
 
 /**
@@ -59,8 +60,8 @@ async function runAfterCreate(hook: NonNullable<IntakeHooks['afterCreate']>, cre
       Promise.resolve().then(() => hook(created)),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs) }),
     ])
-  } catch (err) {
-    console.error('[site-lead] inscrição em sequência falhou (lead mantido):', (err as Error)?.message)
+  } catch {
+    console.error('[site-lead] inscrição em sequência falhou (lead mantido)')
   } finally {
     if (timer) clearTimeout(timer)
   }
@@ -92,14 +93,18 @@ export async function handleSiteLeadIntake(request: Request, db: IntakeDb, env: 
   const target = intakeTarget(env)
   if (![target.buyerId, target.pipelineId, target.stageId].every(v => UUID.test(v))) return json({ ok: false, error: 'intake_not_configured' }, 503)
 
-  const { data, error } = await db.rpc('site_lead_intake', {
+  const hasVoice = Object.prototype.hasOwnProperty.call(b, 'voice_consent')
+  const authorized = hasVoice && !!idem && target.buyerId === WDT && target.pipelineId === SALES
+    && target.stageId === SITE_LEAD_DEFAULTS.stageId && b.recebido === recebido && b.pagina === pagina
+    && authorizedVoice(b.voice_consent, '+' + whatsapp.replace(/^\+/, ''), pagina, recebido, Date.now(), env.WDT_VOICE_V1_TEXT)
+  const { data, error } = await db.rpc(hasVoice ? 'wdt_site_intake' : 'site_lead_intake', {
+    ...(hasVoice ? { p_authorized: authorized } : {}),
     p_buyer: target.buyerId, p_pipeline: target.pipelineId, p_stage: target.stageId,
     p_name: nome, p_phone: whatsapp, p_form: SITE_LEAD_FORM, p_idem: idem,
-    p_raw: { source: 'site_intake', empresa, pagina, recebido },
+    p_raw: { source: 'site_intake', empresa, pagina, recebido, ...(hasVoice ? { voice_consent: b.voice_consent } : {}) },
   })
   if (error) {
-    // Sem PII no log: só código e mensagem do banco.
-    console.error('[site-lead] falha na gravação:', error.code, error.message)
+    console.error('[site-lead] falha na gravação')
     if (error.code === '22023') return json({ ok: false, error: 'invalid_field' }, 400)
     return json({ ok: false, error: 'intake_failed' }, 503)
   }

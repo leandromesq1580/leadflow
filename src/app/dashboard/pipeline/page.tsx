@@ -380,7 +380,7 @@ export default function PipelinePage() {
       const response = await fetch(`/api/pipeline-leads/${item.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stage_id: item.stage_id, position: 0 }),
+        body: JSON.stringify({ stage_id: item.stage_id, position: 0, manual_drag_from: original.stage_id }),
       })
       if (!response.ok) throw new Error('Move failed')
     } catch {

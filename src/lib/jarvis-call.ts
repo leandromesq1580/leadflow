@@ -273,8 +273,13 @@ export function supabaseJarvisStore(db: Db = createAdminClient()): JarvisStore {
   }
   return {
     async getLead(leadId) {
-      const { data, error } = await db.from('leads').select('name, phone, assigned_to').eq('id', leadId).maybeSingle()
+      const { data, error } = await db.from('leads').select('name, phone, assigned_to, raw_data').eq('id', leadId).maybeSingle()
       if (error) throw new Error('lead_read_failed')
+      // Prova em tabela privada do intake autenticado, nunca apenas pelo texto editável do lead.
+      if (data?.assigned_to === WDT_BUYER_ID && (process.env.WDT_VOICE_V1_TEXT || process.env.WDT_FOLLOWUP_ENABLED === '1' || data.raw_data?.voice_consent !== undefined)) {
+        const phone = '+' + String(data.phone || '').replace(/\D/g, '')
+        if (await rpc('wdt_initial_allowed', { p_lead: leadId, p_phone: phone }) !== true) return null
+      }
       return data ? { name: data.name ?? null, phone: data.phone ?? null, assignedTo: data.assigned_to ?? null } : null
     },
     async enqueue(a) {
