@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getStripe } from '@/lib/stripe'
+import { adminRenewalText, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import Link from 'next/link'
 
 /**
@@ -18,17 +19,17 @@ export async function CrmSubscribersPanel() {
   const courtesy = pro.filter(b => !(!!b.crm_subscription_id && b.crm_subscription_status === 'active'))
 
   // Datas reais no Stripe (crm_expires_at do banco esta NULL). period_start = ultimo pgto.
-  const subDates: Record<string, { paid: number | null; renews: number | null }> = {}
+  const subDates: Record<string, { paid: number | null; state: SubscriptionState | null }> = {}
   try {
     const stripe = getStripe()
     const rows = await Promise.all(payers.map(async (b) => {
       try {
         const s: any = await stripe.subscriptions.retrieve(b.crm_subscription_id)
         const it = s.items?.data?.[0] || {}
-        return { id: b.id, paid: s.current_period_start ?? it.current_period_start ?? null, renews: s.current_period_end ?? it.current_period_end ?? null }
-      } catch { return { id: b.id, paid: null, renews: null } }
+        return { id: b.id, paid: s.current_period_start ?? it.current_period_start ?? null, state: subscriptionState(s) }
+      } catch { return { id: b.id, paid: null, state: null } }
     }))
-    for (const r of rows) subDates[r.id] = { paid: r.paid, renews: r.renews }
+    for (const r of rows) subDates[r.id] = { paid: r.paid, state: r.state }
   } catch {}
   const fmtTs = (ts: number | null) => ts ? new Date(ts * 1000).toLocaleDateString('pt-BR', { timeZone: 'America/New_York' }) : null
 
@@ -55,7 +56,7 @@ export async function CrmSubscribersPanel() {
               </div>
               <div className="text-right hidden sm:block flex-shrink-0">
                 <p className="text-[11px] font-semibold" style={{ color: 'var(--fg-secondary)' }}>{fmtTs(subDates[b.id]?.paid ?? null) ? `pgto ${fmtTs(subDates[b.id]?.paid ?? null)}` : '—'}</p>
-                <p className="text-[10px]" style={{ color: 'var(--fg-muted)' }}>{fmtTs(subDates[b.id]?.renews ?? null) ? `renova ${fmtTs(subDates[b.id]?.renews ?? null)}` : ''}</p>
+                <p className="text-[10px]" style={{ color: 'var(--fg-muted)' }}>{adminRenewalText(subDates[b.id]?.state)}</p>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase flex-shrink-0" style={{ background: 'var(--ok-line)', color: '#15803d' }}>Paga $99/mês</span>
             </Link>

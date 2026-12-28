@@ -6,6 +6,7 @@ import { CRM_PLAN_LIST, getCrmPlan } from './crm-plans'
 import { formatFloridaDateTime } from './florida-time'
 import { notifyAdmins } from './notifications'
 import { CARD_STATEMENT_NAME } from './stripe-guards'
+import { nextRenewal, subscriptionState } from './subscription-state'
 
 type Db = ReturnType<typeof createAdminClient>
 type Copy = { subject: string; text: string; html: string }
@@ -92,7 +93,7 @@ export function receiptEmail(payment: Payment, name: string | null, locale: Buye
         [T('Nome na fatura do cartão', 'Name on your card statement', 'Nombre en el estado de cuenta'), `${CARD_STATEMENT_NAME} ${T('ou', 'or', 'o')} WDT`],
       ],
       [
-        ...(recurring ? [T('Esta é uma assinatura com renovação automática. Você pode cancelar a próxima cobrança quando quiser, na página de cobrança.', 'This is a subscription with automatic renewal. You can cancel the next charge anytime on the billing page.', 'Esta es una suscripción con renovación automática. Puedes cancelar el próximo cobro cuando quieras en la página de facturación.')] : []),
+        ...(recurring ? [T('Esta compra é de uma assinatura. No portal da assinatura, que você abre na página de cobrança, dá para ver se a renovação automática está ativa e cancelar a próxima cobrança.', 'This purchase is a subscription. In the subscription portal, which you open from the billing page, you can see whether automatic renewal is active and cancel the next charge.', 'Esta compra es de una suscripción. En el portal de la suscripción, que abres desde la página de facturación, puedes ver si la renovación automática está activa y cancelar el próximo cobro.')] : []),
         T('Não reconhece esta compra? Fale com a gente antes de falar com o banco: resolvemos direto com você.', 'Don’t recognize this purchase? Talk to us before calling your bank and we will sort it out with you.', '¿No reconoces esta compra? Habla con nosotros antes de llamar al banco y lo resolvemos contigo.'),
       ],
       [[T('Página de cobrança', 'Billing page', 'Página de facturación'), BILLING_URL], [T('Falar no WhatsApp', 'Message us on WhatsApp', 'Hablar por WhatsApp'), SUPPORT_URL]],
@@ -100,34 +101,28 @@ export function receiptEmail(payment: Payment, name: string | null, locale: Buye
   }
 }
 
-export function renewalEmail(renewal: { name: string | null; plan: string | null; addon: string | null; amount: number; renewsAt: number }, locale: BuyerLocale): Copy {
+export function renewalEmail(renewal: { name: string | null; plan: string | null; addon: string | null; amount: number; renewsAt: number; endsAt?: number | null }, locale: BuyerLocale): Copy {
   const T = trad(locale)
   const date = day(renewal.renewsAt * 1000, locale)
+  const end = renewal.endsAt ? day(renewal.endsAt * 1000, locale) : null // cancelada, mas com cobrança antes do término
   const first = renewal.name?.trim().split(/\s+/)[0]
   return {
     subject: T(`Sua assinatura renova em ${date}: ${usd(renewal.amount)}`, `Your subscription renews on ${date}: ${usd(renewal.amount)}`, `Tu suscripción se renueva el ${date}: ${usd(renewal.amount)}`),
     ...layout(
       first ? T(`Olá, ${first}.`, `Hello, ${first}.`, `Hola, ${first}.`) : T('Olá.', 'Hello.', 'Hola.'),
-      T('Sua assinatura do Lead4Producers vai renovar em breve. Se quiser continuar, não precisa fazer nada.', 'Your Lead4Producers subscription is about to renew. If you want to continue, there is nothing to do.', 'Tu suscripción de Lead4Producers se renovará pronto. Si quieres continuar, no tienes que hacer nada.'),
+      end ? T(`Sua assinatura do Lead4Producers está cancelada e termina em ${end}. Até lá ainda há cobrança, e a próxima é esta:`, `Your Lead4Producers subscription is canceled and ends on ${end}. Charges continue until then, and this is the next one:`, `Tu suscripción de Lead4Producers está cancelada y termina el ${end}. Hasta entonces sigue habiendo cobros, y el próximo es este:`)
+        : T('Sua assinatura do Lead4Producers vai renovar em breve. Se quiser continuar, não precisa fazer nada.', 'Your Lead4Producers subscription is about to renew. If you want to continue, there is nothing to do.', 'Tu suscripción de Lead4Producers se renovará pronto. Si quieres continuar, no tienes que hacer nada.'),
       [
         [T('Assinatura', 'Subscription', 'Suscripción'), subscriptionName(locale, renewal)],
         [T('Valor', 'Amount', 'Importe'), usd(renewal.amount)],
         [T('Data da cobrança', 'Charge date', 'Fecha del cobro'), date],
         [T('Nome na fatura do cartão', 'Name on your card statement', 'Nombre en el estado de cuenta'), `${CARD_STATEMENT_NAME} ${T('ou', 'or', 'o')} WDT`],
       ],
-      [T(`Não quer renovar? Cancele antes de ${date} na página de cobrança, no botão "Gerenciar ou cancelar". O acesso já pago continua até o fim do período.`, `Don’t want to renew? Cancel before ${date} on the billing page, with the "Manage or cancel" button. Access you already paid for continues until the end of the period.`, `¿No quieres renovar? Cancela antes del ${date} en la página de facturación, con el botón "Gestionar o cancelar". El acceso ya pagado continúa hasta el final del período.`)],
+      [end ? T(`Não quer essa cobrança? Fale com a gente no WhatsApp antes de ${date}.`, `Don’t want this charge? Message us on WhatsApp before ${date}.`, `¿No quieres este cobro? Escríbenos por WhatsApp antes del ${date}.`)
+        : T(`Não quer renovar? Cancele antes de ${date} no portal da assinatura, que você abre na página de cobrança. O acesso já pago continua até o fim do período.`, `Don’t want to renew? Cancel before ${date} in the subscription portal, which you open from the billing page. Access you already paid for continues until the end of the period.`, `¿No quieres renovar? Cancela antes del ${date} en el portal de la suscripción, que abres desde la página de facturación. El acceso ya pagado continúa hasta el final del período.`)],
       [[T('Página de cobrança', 'Billing page', 'Página de facturación'), BILLING_URL], [T('Falar no WhatsApp', 'Message us on WhatsApp', 'Hablar por WhatsApp'), SUPPORT_URL]],
     ),
   }
-}
-
-/** Data da próxima cobrança, ou null se a assinatura já está cancelada. O portal da Stripe
- *  cancela por `cancel_at`, sem ligar `cancel_at_period_end`: olhar só o segundo engana. */
-export function nextRenewal(sub: Stripe.Subscription): number | null {
-  if (sub.status !== 'active' || sub.cancel_at_period_end) return null
-  const end = sub.items.data[0]?.current_period_end ?? null
-  if (!end || (sub.cancel_at && sub.cancel_at <= end)) return null
-  return end
 }
 
 async function sendWithResend(mail: Parameters<SendBillingEmail>[0]): Promise<string> {
@@ -219,7 +214,7 @@ export async function sendRenewalNotices(db: Db, stripe: Pick<Stripe, 'subscript
     if (!buyer?.email || buyer.is_active === false) continue
     items.push({
       key: `billing_email:renewal:${sub.id}:${renewsAt}`, to: buyer.email, label: `Aviso de renovação de ${usd(amount)} para ${buyer.name || buyer.email}`,
-      copy: async () => renewalEmail({ name: buyer.name, plan: getCrmPlan(sub.metadata?.plan)?.key || null, addon: sub.metadata?.addon || null, amount, renewsAt }, await localeDoBuyer(db, buyerId)),
+      copy: async () => renewalEmail({ name: buyer.name, plan: getCrmPlan(sub.metadata?.plan)?.key || null, addon: sub.metadata?.addon || null, amount, renewsAt, endsAt: subscriptionState(sub).endsAt }, await localeDoBuyer(db, buyerId)),
     })
   }
   return deliver(db, items, send)

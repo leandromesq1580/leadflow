@@ -4,6 +4,8 @@ import { getLocale } from '@/lib/locale'
 import { createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { BillingPortalButton } from '@/components/billing-portal-button'
+import { portalLabel, renewalNotice, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
+import { getStripe } from '@/lib/stripe'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 
@@ -31,16 +33,20 @@ export default async function PlanosPage() {
   const hasActiveStripeSubscription = !!buyer?.crm_subscription_id && buyer.crm_subscription_status === 'active'
 
   if (hasActiveStripeSubscription) {
+    let subState: SubscriptionState | null = null
+    try { subState = subscriptionState(await getStripe().subscriptions.retrieve(buyer.crm_subscription_id)) }
+    catch (error) { console.error('[Planos] Não foi possível consultar a assinatura:', error) }
+    const notice = renewalNotice(buyer.crm_subscription_id, subState, locale)
     return (
       <div className="max-w-3xl mx-auto">
         <div className="rounded-2xl p-7" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
           <div className="w-11 h-11 rounded-xl flex items-center justify-center text-[22px] mb-4" style={{ background: 'var(--accent-light)' }}>⚡</div>
           <p className="text-[11px] font-extrabold uppercase tracking-wider mb-1" style={{ color: 'var(--accent)' }}>
-            {L('Assinatura ativa', 'Active subscription', 'Suscripción activa')}
+            {notice ? notice.title : L('Assinatura ativa', 'Active subscription', 'Suscripción activa')}
           </p>
           <h1 className="text-[24px] font-extrabold" style={{ color: 'var(--fg)' }}>CRM Pro</h1>
           <p className="text-[14px] mt-2 max-w-2xl leading-relaxed" style={{ color: 'var(--fg-secondary)' }}>
-            {L(
+            {notice ? notice.detail : L(
               'Sua assinatura tem renovação automática. No portal seguro da Stripe você pode atualizar o cartão, consultar faturas ou cancelar a próxima renovação sem perder o período que já foi pago.',
               'Your subscription renews automatically. In Stripe’s secure portal you can update your card, view invoices, or cancel the next renewal without losing the period you already paid for.',
               'Tu suscripción se renueva automáticamente. En el portal seguro de Stripe puedes actualizar la tarjeta, ver facturas o cancelar la próxima renovación sin perder el período ya pagado.',
@@ -49,7 +55,7 @@ export default async function PlanosPage() {
           <div className="flex flex-col sm:flex-row gap-3 mt-6">
             <BillingPortalButton
               returnPath="/dashboard/planos"
-              label={L('Gerenciar ou cancelar assinatura', 'Manage or cancel subscription', 'Gestionar o cancelar suscripción')}
+              label={portalLabel(buyer.crm_subscription_id, subState, locale)}
               className="px-5 py-3 rounded-xl text-[13px] font-extrabold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50"
             />
             <Link href="/dashboard/credits" className="px-5 py-3 rounded-xl text-[13px] font-bold text-center" style={{ background: 'var(--bg-soft)', color: 'var(--fg-secondary)', border: '1px solid var(--border)' }}>

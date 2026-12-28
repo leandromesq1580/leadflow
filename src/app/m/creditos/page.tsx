@@ -9,12 +9,13 @@ import type { PricingPackage } from '@/lib/lead-pricing'
 import { moneyFromDollars } from '@/lib/money'
 import { PolicyCheck } from '@/components/policy-check'
 import { CRM_PLAN_LIST } from '@/lib/crm-plans'
+import { isAppleSubscription, planChangeBlocked, portalLabel, renewalNotice, subscriptionDay, type SubscriptionState } from '@/lib/subscription-state'
 import type { PurchaseHistoryItem } from '@/lib/purchase-history'
 import { purchaseUnitPrice, NO_TEAM_PRICING, type SalesTeamPricing } from '@/lib/sales-team-pricing'
 import { SalesTeamPriceNotice } from '@/components/sales-team-price-notice'
 import { LEAD_LANGUAGES, leadLanguageLabel, type LeadLanguage } from '@/lib/lead-language'
 
-interface CreditsData { totalLeads: number; totalAppts: number; leadsByLanguage: Record<LeadLanguage, number>; crm_plan: string; crm_subscription_status: string | null; crm_plan_key: string | null; history: PurchaseHistoryItem[]; teamPricing: SalesTeamPricing; catalog?: { lead: { packages: PricingPackage[] }; cold_lead: { packages: PricingPackage[] } }; coldStock?: Partial<Record<LeadLanguage, number>> }
+interface CreditsData { totalLeads: number; totalAppts: number; leadsByLanguage: Record<LeadLanguage, number>; crm_plan: string; crm_subscription_status: string | null; crm_plan_key: string | null; crm_subscription_id?: string | null; subscription?: SubscriptionState | null; history: PurchaseHistoryItem[]; teamPricing: SalesTeamPricing; catalog?: { lead: { packages: PricingPackage[] }; cold_lead: { packages: PricingPackage[] } }; coldStock?: Partial<Record<LeadLanguage, number>> }
 
 export default function MobileCreditos() {
   const t = useT()
@@ -100,6 +101,10 @@ export default function MobileCreditos() {
 
   const isActive = d?.crm_subscription_status === 'active'
   const currentPlanKey = d?.crm_plan_key || null
+  const endsAt = isActive ? d?.subscription?.endsAt ?? null : null
+  const notice = isActive ? renewalNotice(d?.crm_subscription_id, d?.subscription, loc) : null
+  const unknown = !!d?.crm_subscription_id && !d.subscription && !isAppleSubscription(d.crm_subscription_id) // a Stripe não respondeu
+  const badge = <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: endsAt ? '#fbbf24' : '#34d399', background: endsAt ? 'rgba(245,158,11,0.18)' : 'rgba(52,211,153,0.15)', padding: '3px 10px', borderRadius: 999 }}>{endsAt ? L(`Termina em ${subscriptionDay(endsAt, loc)}`, `Ends on ${subscriptionDay(endsAt, loc)}`, `Termina el ${subscriptionDay(endsAt, loc)}`) : L('Ativo', 'Active', 'Activo')}</span>
   // Pacotes vêm do catálogo do admin (/admin/precos) junto com os dados de crédito
   const leadPkgs = d?.catalog?.lead.packages ?? []
   const coldPkgs = d?.catalog?.cold_lead.packages ?? []
@@ -234,10 +239,10 @@ export default function MobileCreditos() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ color: '#c084fc', display: 'flex' }}><MIcon name="sparkle" size={18} /></span>
                     <p style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>CRM Pro</p>
-                    <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: '#34d399', background: 'rgba(52,211,153,0.15)', padding: '3px 10px', borderRadius: 999 }}>{L('Ativo', 'Active', 'Activo')}</span>
+                    {badge}
                   </div>
                   <p className="m-muted" style={{ fontSize: 12, margin: '10px 0 0', lineHeight: 1.5 }}>
-                    {L('Sua assinatura está ativa. Assinaturas feitas pelo App Store são gerenciadas nos Ajustes do iPhone.', 'Your subscription is active. App Store subscriptions are managed in iPhone Settings.', 'Suscripción activa.')}
+                    {notice ? `${notice.title}.${unknown ? '' : ` ${notice.detail}`}` : L('Sua assinatura está ativa. Assinaturas feitas pelo App Store são gerenciadas nos Ajustes do iPhone.', 'Your subscription is active. App Store subscriptions are managed in iPhone Settings.', 'Suscripción activa.')}
                   </p>
                   <a
                     href="https://apps.apple.com/account/subscriptions"
@@ -286,13 +291,18 @@ export default function MobileCreditos() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
               <span style={{ color: '#c084fc', display: 'flex' }}><MIcon name="sparkle" size={18} /></span>
               <p style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>CRM Pro{isActive && currentPlanKey ? ` · ${CRM_PLAN_LIST.find(p => p.key === currentPlanKey)?.label || ''}` : ''}</p>
-              {isActive && <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: '#34d399', background: 'rgba(52,211,153,0.15)', padding: '3px 10px', borderRadius: 999 }}>{L('Ativo', 'Active', 'Activo')}</span>}
+              {isActive && badge}
             </div>
             {isActive
               ? <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <button onClick={() => go('/api/billing/portal', { return_path: '/m/creditos' })} disabled={busy} className="m-tap" style={{ width: '100%', height: 44, borderRadius: 12, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--m-text)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{L('Gerenciar ou cancelar assinatura', 'Manage or cancel subscription', 'Gestionar o cancelar suscripción')}</button>
-                <p className="m-muted" style={{ fontSize: 12, margin: '6px 0 0', fontWeight: 600 }}>{L('Trocar de plano', 'Change plan', 'Cambiar de plan')}</p>
-                {CRM_PLAN_LIST.map(pl => {
+                <button onClick={() => go('/api/billing/portal', { return_path: '/m/creditos' })} disabled={busy} className="m-tap" style={{ width: '100%', height: 44, borderRadius: 12, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--m-text)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{portalLabel(d.crm_subscription_id, d.subscription, loc)}</button>
+                {notice && <>
+                  <p style={{ fontSize: 13, margin: '6px 0 0', fontWeight: 700, color: '#fbbf24' }}>{notice.title}</p>
+                  <p className="m-muted" style={{ fontSize: 12, margin: 0, lineHeight: 1.5 }}>{notice.detail}</p>
+                  {endsAt && <p className="m-muted" style={{ fontSize: 12, margin: 0, lineHeight: 1.5 }}>{planChangeBlocked(endsAt, loc)}</p>}
+                </>}
+                {!notice && <p className="m-muted" style={{ fontSize: 12, margin: '6px 0 0', fontWeight: 600 }}>{L('Trocar de plano', 'Change plan', 'Cambiar de plan')}</p>}
+                {!notice && CRM_PLAN_LIST.map(pl => {
                   const atual = pl.key === currentPlanKey
                   return (
                     <button key={pl.key} onClick={() => changePlan(pl.key)} disabled={busy || atual} className="m-tap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '11px 14px', borderRadius: 12, background: atual ? 'rgba(52,211,153,0.12)' : 'rgba(255,255,255,0.05)', border: `1px solid ${atual ? 'rgba(52,211,153,0.4)' : 'rgba(255,255,255,0.1)'}`, color: 'var(--m-text)', cursor: atual ? 'default' : 'pointer', opacity: busy && !atual ? 0.6 : 1 }}>
