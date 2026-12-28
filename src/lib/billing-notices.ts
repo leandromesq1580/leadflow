@@ -6,6 +6,7 @@ import { CRM_PLAN_LIST, getCrmPlan } from './crm-plans'
 import { formatFloridaDateTime } from './florida-time'
 import { notifyAdmins } from './notifications'
 import { CARD_STATEMENT_NAME } from './stripe-guards'
+import { nextRenewal } from './subscription-state'
 
 type Db = ReturnType<typeof createAdminClient>
 type Copy = { subject: string; text: string; html: string }
@@ -119,15 +120,6 @@ export function renewalEmail(renewal: { name: string | null; plan: string | null
       [[T('Página de cobrança', 'Billing page', 'Página de facturación'), BILLING_URL], [T('Falar no WhatsApp', 'Message us on WhatsApp', 'Hablar por WhatsApp'), SUPPORT_URL]],
     ),
   }
-}
-
-/** Data da próxima cobrança, ou null se a assinatura já está cancelada. O portal da Stripe
- *  cancela por `cancel_at`, sem ligar `cancel_at_period_end`: olhar só o segundo engana. */
-export function nextRenewal(sub: Stripe.Subscription): number | null {
-  if (sub.status !== 'active' || sub.cancel_at_period_end) return null
-  const end = sub.items.data[0]?.current_period_end ?? null
-  if (!end || (sub.cancel_at && sub.cancel_at <= end)) return null
-  return end
 }
 
 async function sendWithResend(mail: Parameters<SendBillingEmail>[0]): Promise<string> {

@@ -10,6 +10,7 @@ import { BuyButton } from './buy-button'
 import { CouponBox } from './coupon-box'
 import { PolicyCheck } from '@/components/policy-check'
 import { CrmPlansGrid } from '@/app/dashboard/planos/crm-plans-grid'
+import { planChangeBlocked, renewalNotice, subscriptionDay, subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import { CrmChangePlan } from './crm-change-plan'
 import { getCrmPlan, CRM_PLAN_LIST } from '@/lib/crm-plans'
 import { BillingPortalButton } from '@/components/billing-portal-button'
@@ -67,13 +68,11 @@ export default async function CreditsPage({
   // Plano exato do assinante (mensal/trimestral/… só existe no metadata da assinatura Stripe)
   const isActiveSub = buyer.crm_subscription_status === 'active'
   let currentPlanKey: string | null = null
-  let cancelAtEnd = false
-  let periodEndTs: number | null = null
+  let subState: SubscriptionState | null = null // null com assinatura na Stripe = consulta falhou
   if (isActiveSub && buyer.crm_subscription_id) {
     try {
       const sub: any = await getStripe().subscriptions.retrieve(buyer.crm_subscription_id)
-      cancelAtEnd = !!sub.cancel_at_period_end
-      periodEndTs = sub.current_period_end || sub.items?.data?.[0]?.current_period_end || null
+      subState = subscriptionState(sub)
       const meta = sub.metadata?.plan as string | undefined
       if (meta && getCrmPlan(meta)) {
         currentPlanKey = meta
@@ -99,7 +98,8 @@ export default async function CreditsPage({
   const currentPlanLabel = currentPlanKey && planLabelI18n[currentPlanKey] && locale !== 'pt'
     ? (locale === 'en' ? planLabelI18n[currentPlanKey][0] : planLabelI18n[currentPlanKey][1])
     : rawPlanLabel
-  const cancelDateStr = cancelAtEnd && periodEndTs ? new Date(periodEndTs * 1000).toLocaleDateString(dateLocale, { timeZone: 'America/New_York' }) : null
+  const notice = isActiveSub && buyer.crm_subscription_id ? renewalNotice(buyer.crm_subscription_id, subState, locale) : null
+  const endsAt = subState?.endsAt ?? null
   const localizedPlanLabel = (key: string) => {
     const plan = getCrmPlan(key)
     if (!plan) return null
@@ -144,13 +144,14 @@ export default async function CreditsPage({
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider mb-1" style={{ color: '#a78bfa' }}>{L('Plano CRM', 'CRM Plan', 'Plan CRM')}</p>
               <p className="text-[20px] font-extrabold" style={{ color: '#fff' }}>CRM Pro{currentPlanLabel ? ` — ${currentPlanLabel}` : ''}</p>
-              <p className="text-[12px] mt-1" style={{ color: 'rgba(255,255,255,0.5)' }}>{cancelDateStr
-                ? L(`Cancelada — acesso até ${cancelDateStr}, sem renovação`, `Cancelled — access until ${cancelDateStr}, no renewal`, `Cancelada — acceso hasta ${cancelDateStr}, sin renovación`)
+              <p className="text-[12px] mt-1" style={{ color: 'rgba(255,255,255,0.5)' }}>{notice
+                ? `${notice.title}. ${notice.detail}`
+                : !buyer.crm_subscription_id ? L('Sem cobrança automática', 'No automatic billing', 'Sin cobro automático')
                 : L('Renovação automática ativa · cancele a próxima cobrança quando quiser', 'Automatic renewal active · cancel the next charge anytime', 'Renovación automática activa · cancela el próximo cobro cuando quieras')}</p>
             </div>
             <div className="flex items-center gap-3">
-              {cancelDateStr ? (
-                <span className="px-4 py-2 rounded-xl text-[12px] font-bold text-center" style={{ background: 'rgba(245,158,11,0.18)', color: '#fbbf24' }}>{L(`Cancela em ${cancelDateStr}`, `Cancels on ${cancelDateStr}`, `Se cancela el ${cancelDateStr}`)}</span>
+              {endsAt ? (
+                <span className="px-4 py-2 rounded-xl text-[12px] font-bold text-center" style={{ background: 'rgba(245,158,11,0.18)', color: '#fbbf24' }}>{L(`Termina em ${subscriptionDay(endsAt, locale)}`, `Ends on ${subscriptionDay(endsAt, locale)}`, `Termina el ${subscriptionDay(endsAt, locale)}`)}</span>
               ) : (
                 <span className="px-4 py-2 rounded-xl text-[12px] font-bold" style={{ background: 'rgba(16,185,129,0.2)', color: '#34d399' }}>{L('Ativo', 'Active', 'Activo')}</span>
               )}
@@ -160,7 +161,12 @@ export default async function CreditsPage({
               />
             </div>
           </div>
-          {buyer.crm_subscription_id ? (
+          {buyer.crm_subscription_id && endsAt ? (
+            <div className="rounded-2xl p-5" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
+              <h2 className="text-[16px] font-bold mb-1" style={{ color: 'var(--fg)' }}>{L('Trocar de plano', 'Change plan', 'Cambiar de plan')}</h2>
+              <p className="text-[13px] leading-relaxed" style={{ color: 'var(--fg-secondary)' }}>{planChangeBlocked(endsAt, locale)}</p>
+            </div>
+          ) : buyer.crm_subscription_id ? (
             <>
               <h2 className="text-[16px] font-bold mb-1" style={{ color: 'var(--fg)' }}>{L('Trocar de plano', 'Change plan', 'Cambiar de plan')}</h2>
               <p className="text-[13px] mb-4" style={{ color: 'var(--fg-secondary)' }}>{L(

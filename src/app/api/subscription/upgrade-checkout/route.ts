@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getCrmPlan, CRM_PLAN_LIST } from '@/lib/crm-plans'
 import { hasAcceptedCurrentPolicy } from '@/lib/policies'
 import { getLocale } from '@/lib/locale'
+import { planChangeBlocked, subscriptionState } from '@/lib/subscription-state'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
 import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
@@ -15,6 +16,8 @@ import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '
  * A troca só se aplica DEPOIS do pagamento (webhook cancela a assinatura antiga). Até lá,
  * o cliente continua no plano que está pagando.
  * DOWNGRADE (novo valor <= atual): troca direto, sem cobrança.
+ * CANCELADA: não troca. A Stripe mantém o término antigo e cobra o plano novo até lá
+ * (caso Ivone: cancelou o semestral, passou para o mensal e foi cobrada todo mês).
  */
 export async function POST(request: NextRequest) {
   try {
@@ -48,6 +51,8 @@ export async function POST(request: NextRequest) {
     const stripe = getStripe()
     const sub = await stripe.subscriptions.retrieve(buyer.crm_subscription_id)
     if (sub.status !== 'active') return NextResponse.json({ error: 'Sua assinatura não está ativa no Stripe.' }, { status: 400 })
+    const { endsAt } = subscriptionState(sub)
+    if (endsAt) return NextResponse.json({ error: planChangeBlocked(endsAt, await getLocale()), code: 'SUBSCRIPTION_CANCELED' }, { status: 409 })
     const item = sub.items.data[0]
     const price: any = item.price
 

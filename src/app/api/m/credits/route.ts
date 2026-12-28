@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { subscriptionState, type SubscriptionState } from '@/lib/subscription-state'
 import { getStripe } from '@/lib/stripe'
 import { buildPurchaseHistory } from '@/lib/purchase-history'
 import { readSalesTeamPricing } from '@/lib/sales-team-pricing'
@@ -44,8 +45,13 @@ export async function GET() {
 
   // Plano exato do assinante ativo (só existe no metadata da assinatura Stripe)
   let crm_plan_key: string | null = null
+  let subscription: SubscriptionState | null = null // null também quando a Stripe não respondeu
   if (buyer.crm_subscription_status === 'active' && buyer.crm_subscription_id) {
-    try { const sub = await getStripe().subscriptions.retrieve(buyer.crm_subscription_id); crm_plan_key = (sub.metadata?.plan as string) || null } catch {}
+    try {
+      const sub = await getStripe().subscriptions.retrieve(buyer.crm_subscription_id)
+      crm_plan_key = (sub.metadata?.plan as string) || null
+      subscription = subscriptionState(sub)
+    } catch {}
   }
 
   return NextResponse.json({
@@ -55,6 +61,7 @@ export async function GET() {
     crm_plan: buyer.crm_plan || 'free',
     crm_subscription_status: buyer.crm_subscription_status || null,
     crm_plan_key,
+    subscription,
     history,
     teamPricing,
     catalog: { lead: catalog.lead, cold_lead: catalog.cold_lead },

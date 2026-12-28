@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { fakeDb } from './helpers/fake-billing-db'
 import { DISPUTE_LOCK_SINCE, disputeLocksAccount, disputeNeedsAlert, lockDisputedAccount } from '../src/lib/dispute-lock'
 import { CARD_STATEMENT_NAME, stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '../src/lib/stripe-guards'
-import { BILLING_EMAILS_SINCE, nameDraftInvoices, nextRenewal, receiptEmail, renewalEmail, sendPendingReceipts, sendRenewalNotices } from '../src/lib/billing-notices'
+import { BILLING_EMAILS_SINCE, nameDraftInvoices, receiptEmail, renewalEmail, sendPendingReceipts, sendRenewalNotices } from '../src/lib/billing-notices'
+import { nextRenewal } from '../src/lib/subscription-state'
 
 const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const NOW = Date.parse('2027-01-10T15:00:00Z')

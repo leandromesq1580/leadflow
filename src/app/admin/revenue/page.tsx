@@ -1,6 +1,7 @@
 import { createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getStripe } from '@/lib/stripe'
+import { subscriptionState } from '@/lib/subscription-state'
 import { BackfillCrmButton } from '@/components/admin/backfill-crm-button'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
@@ -64,26 +65,31 @@ export default async function RevenuePage() {
 
   // Datas reais de cobrança dos pagantes — buscadas no Stripe (o crm_expires_at do banco
   // está vazio). current_period_start = último pagamento; current_period_end = próxima.
-  const subDates: Record<string, { paid: number | null; renews: number | null; valor: number; label: string; mensal: number }> = {}
+  const subDates: Record<string, { paid: number | null; renews: number | null; ends: number | null; valor: number; label: string; mensal: number }> = {}
   try {
     const stripe = getStripe()
     const rows = await Promise.all(crmPayers.map(async (b: any) => {
       try {
         const s: any = await stripe.subscriptions.retrieve(b.crm_subscription_id)
         const it = s.items?.data?.[0] || {}
+        const state = subscriptionState(s)
         const price = it.price || {}
         const valor = price.unit_amount != null ? price.unit_amount / 100 : CRM_PRICE
         const ic = price.recurring?.interval_count || 1
         const meses = price.recurring?.interval === 'year' ? 12 * ic : ic
         const label = meses === 12 ? 'Anual' : meses === 6 ? 'Semestral' : meses === 3 ? 'Trimestral' : 'Mensal'
-        return { id: b.id, paid: s.current_period_start ?? it.current_period_start ?? null, renews: s.current_period_end ?? it.current_period_end ?? null, valor, label, mensal: valor / meses }
-      } catch { return { id: b.id, paid: null, renews: null, valor: CRM_PRICE, label: 'Mensal', mensal: CRM_PRICE } }
+        return { id: b.id, paid: s.current_period_start ?? it.current_period_start ?? null, renews: state.nextCharge, ends: state.endsAt, valor, label, mensal: valor / meses }
+      } catch { return { id: b.id, paid: null, renews: null, ends: null, valor: CRM_PRICE, label: 'Mensal', mensal: CRM_PRICE } }
     }))
-    for (const r of rows) subDates[r.id] = { paid: r.paid, renews: r.renews, valor: r.valor, label: r.label, mensal: r.mensal }
+    for (const r of rows) subDates[r.id] = { paid: r.paid, renews: r.renews, ends: r.ends, valor: r.valor, label: r.label, mensal: r.mensal }
   } catch {}
   // MRR = soma do equivalente MENSAL de cada pagante (trimestral $237 = ~$79/mes; anual $718.80 = ~$59.90/mes).
   const mrr = Math.round(crmPayers.reduce((acc: number, b: any) => acc + (subDates[b.id]?.mensal ?? CRM_PRICE), 0))
   const fmtTs = (ts: number | null) => ts ? new Date(ts * 1000).toLocaleDateString('pt-BR', { timeZone: 'America/New_York' }) : null
+  const renewalText = (id: string) => {
+    const { renews = null, ends = null } = subDates[id] || {}
+    return [renews && `renova ${fmtTs(renews)}`, ends && `${renews ? 'termina' : 'cancelada, termina'} ${fmtTs(ends)}`].filter(Boolean).join(' · ')
+  }
   // Sempre do mais recente pro mais antigo: pagantes pelo ultimo pagamento, cortesias pela criacao
   crmPayers.sort((a: any, b: any) => (subDates[b.id]?.paid ?? 0) - (subDates[a.id]?.paid ?? 0) || new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
   crmCourtesy.sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
@@ -204,7 +210,7 @@ export default async function RevenuePage() {
                 </div>
                 <div className="text-right hidden sm:block flex-shrink-0">
                   <p className="text-[11px] font-semibold" style={{ color: '#64748b' }}>{fmtTs(subDates[b.id]?.paid ?? null) ? `pgto ${fmtTs(subDates[b.id]?.paid ?? null)}` : '—'}</p>
-                  <p className="text-[10px]" style={{ color: '#94a3b8' }}>{fmtTs(subDates[b.id]?.renews ?? null) ? `renova ${fmtTs(subDates[b.id]?.renews ?? null)}` : ''}</p>
+                  <p className="text-[10px]" style={{ color: '#94a3b8' }}>{renewalText(b.id)}</p>
                 </div>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase flex-shrink-0" style={{ background: '#dcfce7', color: '#15803d' }}>{subDates[b.id]?.label || 'Mensal'} · ${subDates[b.id]?.valor ?? 99}</span>
               </Link>
