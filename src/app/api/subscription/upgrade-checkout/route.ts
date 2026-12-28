@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getCrmPlan, CRM_PLAN_LIST } from '@/lib/crm-plans'
 import { hasAcceptedCurrentPolicy } from '@/lib/policies'
 import { getLocale } from '@/lib/locale'
+import { isAppleSubscription, planChangeBlocked, renewalNotice, subscriptionState } from '@/lib/subscription-state'
 import { checkoutPolicyMetadata, stripeTermsConsent } from '@/lib/checkout-policy'
 import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '@/lib/stripe-guards'
 
@@ -15,6 +16,8 @@ import { stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '
  * A troca só se aplica DEPOIS do pagamento (webhook cancela a assinatura antiga). Até lá,
  * o cliente continua no plano que está pagando.
  * DOWNGRADE (novo valor <= atual): troca direto, sem cobrança.
+ * CANCELADA: não troca. A Stripe mantém o término antigo e cobra o plano novo até lá
+ * (caso Ivone: cancelou o semestral, passou para o mensal e foi cobrada todo mês).
  */
 export async function POST(request: NextRequest) {
   try {
@@ -45,9 +48,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Sem assinatura ativa pra trocar. Assine um plano primeiro.' }, { status: 400 })
     }
 
+    if (isAppleSubscription(buyer.crm_subscription_id)) return NextResponse.json({ error: renewalNotice(buyer.crm_subscription_id, null, await getLocale())!.detail }, { status: 400 })
+
     const stripe = getStripe()
     const sub = await stripe.subscriptions.retrieve(buyer.crm_subscription_id)
     if (sub.status !== 'active') return NextResponse.json({ error: 'Sua assinatura não está ativa no Stripe.' }, { status: 400 })
+    const { endsAt } = subscriptionState(sub)
+    if (endsAt) return NextResponse.json({ error: planChangeBlocked(endsAt, await getLocale()), code: 'SUBSCRIPTION_CANCELED' }, { status: 409 })
     const item = sub.items.data[0]
     const price: any = item.price
 
@@ -106,6 +113,7 @@ export async function POST(request: NextRequest) {
       metadata: { buyer_id: buyer.id, product_type: 'crm_pro', product_description: `Upgrade CRM Pro — ${plan.label}`, plan: plan.key, kind: 'crm_upgrade', old_subscription_id: sub.id, ...policyMetadata },
       ...stripeFraudGuards,
       consent_collection: stripeTermsConsent,
+      expires_at: Math.floor(Date.now() / 1000) + 3600, // o padrão é 24 h: daria tempo de cancelar e pagar a troca depois
       success_url: 'https://lead4producers.com/dashboard/credits?upgraded=1',
       cancel_url: 'https://lead4producers.com/dashboard/credits?cancelled=true',
     })

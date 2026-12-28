@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { fakeDb } from './helpers/fake-billing-db'
 import { DISPUTE_LOCK_SINCE, disputeLocksAccount, disputeNeedsAlert, lockDisputedAccount } from '../src/lib/dispute-lock'
 import { CARD_STATEMENT_NAME, stripeFraudGuards, subscriptionProduct, suspendedPurchaseBlock } from '../src/lib/stripe-guards'
-import { BILLING_EMAILS_SINCE, nameDraftInvoices, nextRenewal, receiptEmail, renewalEmail, sendPendingReceipts, sendRenewalNotices } from '../src/lib/billing-notices'
+import { BILLING_EMAILS_SINCE, nameDraftInvoices, receiptEmail, renewalEmail, sendPendingReceipts, sendRenewalNotices } from '../src/lib/billing-notices'
+import { nextRenewal } from '../src/lib/subscription-state'
 
 const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const NOW = Date.parse('2027-01-10T15:00:00Z')
@@ -155,7 +156,9 @@ test('aviso de renovação sai uma vez, só para quem renova em até 7 dias e é
   await sendRenewalNotices(db, stripe, send, NOW)
   assert.deepEqual(mails.map(mail => [mail.to, mail.key]), [['ana@example.com', `billing_email:renewal:sub_ok:${END}`]])
   assert.match(mails[0].subject, /14 de janeiro de 2027: \$99\.00/)
-  assert.match(mails[0].text, /Gerenciar ou cancelar/)
+  assert.match(mails[0].text, /portal da assinatura/)
+  await sendRenewalNotices(db, fakeStripe([live('sub_depois', { cancel_at: END + 90 * 86_400 })]), send, NOW)
+  assert.match(mails[1].text, /está cancelada e termina em .*2027\. Até lá ainda há cobrança/)
 })
 
 test('recibo sai uma vez por cobrança nova da Stripe, tenta de novo se falhar e nunca para compra antiga', async () => {
@@ -183,6 +186,9 @@ test('e-mails nos três idiomas trazem valor, nome na fatura e não deixam HTML 
       assert.match(mail.text, /\$99\.00/); assert.match(mail.text, /LEAD4PRODUCERS/); assert.match(mail.text, new RegExp(word)); assert.match(mail.text, /dashboard\/credits/)
     }
     assert.doesNotMatch(receipt.html, /<b>Ana/)
+    const last = renewalEmail({ name: 'Ana', plan: 'mensal', addon: null, amount: 99, renewsAt: END, endsAt: END + 90 * 86_400 }, locale)
+    assert.match(last.text, /WhatsApp/)
+    assert.doesNotMatch(last.text, /não precisa fazer nada|nothing to do|no tienes que hacer nada|uma cobrança|one charge|un cobro/)
   }
 })
 
