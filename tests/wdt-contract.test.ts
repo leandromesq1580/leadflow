@@ -14,7 +14,7 @@ test('site → intake 084 + 086 → move manual → voz → resultado no card; s
  const actor=randomUUID(),old=SITE_LEAD_DEFAULTS.stageId
  const booked='11183abb-a072-4760-9033-a0c8b12c1725', lost='e6597474-a18e-4d8e-a779-a794086ab2c6'
  await db.exec('alter table leads add column if not exists platform text;')
- for(const f of ['013_followup_status','081_site_lead_intake','084_site_lead_sequence_enrollment','085_jarvis_call_queue','086_wdt_followup'])await db.exec(readFileSync(`supabase/migrations/${f}.sql`,'utf8'))
+ for(const f of ['013_followup_status','081_site_lead_intake','084_site_lead_sequence_enrollment','085_jarvis_call_queue','086_wdt_followup','087_wdt_owner_directive'])await db.exec(readFileSync(`supabase/migrations/${f}.sql`,'utf8'))
  await q(`insert into buyers(id,auth_user_id,name,email,is_admin) values($1,$2,'Teste','test@example.invalid',true)`,[WDT,actor])
  await q(`insert into pipelines(id,buyer_id,name,is_default) values($1,$2,'Vendas',true)`,[SALES,WDT])
  for(const [i,id] of [old,NO_ANSWER,booked,lost].entries())await q(`insert into pipeline_stages(id,pipeline_id,name,position) values($1,$2,$3,$4)`,[id,SALES,'Stage '+i,i])

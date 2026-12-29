@@ -36,12 +36,22 @@ export async function consentRows(db:Db,ids:string[],env:Env):Promise<ConsentRow
     if (!authorizedVoice(v,phone,raw?.pagina,raw?.recebido,Date.parse(l.created_at),env.WDT_VOICE_V1_TEXT)) return []
     return [{phone,assignedTo:l.assigned_to,consentedAt:String(v.at)}]
   })
-  if (!candidates.length) return []
+  // Cadastros anteriores à caixa do site só entram por determinação registrada do dono (087): prova privada, lida por RPC.
+  const replies=await directedConsents(db,ids)
+  if (!candidates.length) return replies
   // Previously registered numbers never enter via a second form submission.
   const {data:history,error:err}=await db.from('leads').select('phone_digits').eq('assigned_to',WDT)
     .in('phone_digits',candidates.map(c=>c.phone.slice(1))).lt('created_at',new Date(active.from).toISOString()).limit(1000)
   if(err || !history || history.length>=1000) throw Error('wdt_history_read')
-  return candidates.filter(c=>!history.some(old=>old.phone_digits===c.phone.slice(1)))
+  return [...candidates.filter(c=>!history.some(old=>old.phone_digits===c.phone.slice(1))),...replies]
+}
+async function directedConsents(db:Db,ids:string[]):Promise<ConsentRow[]> {
+  if (typeof (db as {rpc?:unknown}).rpc!=='function') return []
+  const {data,error}=await (db.rpc as (fn:string,args:Record<string,unknown>)=>PromiseLike<{data:unknown;error:unknown}>)('wdt_extra_consents',{p_leads:ids})
+  if(error) throw Error('wdt_extra_read')
+  const rows=Array.isArray(data)?data as {lead_id?:string;phone?:string;consented_at?:string}[]:[]
+  return rows.filter(r=>ids.includes(String(r.lead_id)) && /^\+1[2-9]\d{9}$/.test(String(r.phone)))
+    .map((r):ConsentRow=>({phone:String(r.phone),assignedTo:WDT,consentedAt:String(r.consented_at)}))
 }
 export async function pendingConsent(db:Db,env:Env) {
   const {data,error}=await db.from('wdt_followups').select('lead_id').eq('state','pending').order('moved').limit(100)

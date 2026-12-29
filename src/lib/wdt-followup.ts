@@ -69,7 +69,9 @@ export async function runFollowup(db:Rpc, env:Env, send:Transport=fetch, now=new
       if (phone && !phones.includes(phone)) { phones.push(phone);commercial.add(phone) }
     }
   }
-  const job=await rpc('wdt_claim',{p_phones:phones,p_open:!!phones.length && inCallWindow(now) && localHour>=9,p_literal:env.WDT_VOICE_V1_TEXT}) as Job|null
+  // Leads por determinação do dono (DDDs Leste/Central, conferidos no SQL) abrem às 9h Central; os do site seguem a janela comum.
+  const centralHour=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'2-digit',hourCycle:'h23'}).format(now))
+  const job=await rpc('wdt_claim',{p_phones:phones,p_open:!!phones.length && inCallWindow(now) && localHour>=9,p_east:!!phones.length && inCallWindow(now) && centralHour>=9,p_literal:env.WDT_VOICE_V1_TEXT}) as Job|null
   if(!job)return 'idle'
   let id:string|null=null
   if(phones.includes(job.phone))try{
