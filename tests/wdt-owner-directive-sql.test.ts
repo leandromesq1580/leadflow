@@ -26,7 +26,7 @@ insert into pipeline_stages values('${NO_ANSWER}','${SALES}');`
 
 async function setup(db: PGlite, phones: string[]) {
   await db.exec(fixture)
-  for (const file of ['081_site_lead_intake', '085_jarvis_call_queue', '086_wdt_followup', '087_wdt_owner_directive']) {
+  for (const file of ['081_site_lead_intake', '085_jarvis_call_queue', '086_wdt_followup', '087_wdt_owner_directive', '088_wdt_directive_over_replies']) {
     await db.exec(readFileSync(`supabase/migrations/${file}.sql`, 'utf8'))
   }
   for (const phone of phones) {
