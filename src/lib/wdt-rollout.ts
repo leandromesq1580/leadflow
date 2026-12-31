@@ -25,7 +25,10 @@ export function commercialPhone(row:ConsentRow,env:Env,now:Date) {
 }
 // This filter can only narrow eligibility. The private proof and opt-outs are checked
 // again inside wdt_initial_allowed, wdt_manual_move and wdt_claim (086).
-export async function consentRows(db:Db,ids:string[],env:Env):Promise<ConsentRow[]> {
+// `ownerPilot`: o telefone do piloto do dono (WDT_FOLLOWUP_PHONES, já exigido igual a JARVIS_CALL_ALLOWED_PHONES por rollout())
+// é o número do próprio titular e SEMPRE terá cadastros de teste anteriores ao corte. Só para ele, e só quando o chamador
+// pede (pedido "ligação agora"), o histórico anterior não descarta a prova. Qualquer outro telefone continua excluído.
+export async function consentRows(db:Db,ids:string[],env:Env,opts:{ownerPilot?:boolean}={}):Promise<ConsentRow[]> {
   const active=rollout(env)
   if (!active || !ids.length) return []
   const {data,error}=await db.from('leads').select('id,phone_digits,assigned_to,raw_data,created_at')
@@ -43,7 +46,8 @@ export async function consentRows(db:Db,ids:string[],env:Env):Promise<ConsentRow
   const {data:history,error:err}=await db.from('leads').select('phone_digits').eq('assigned_to',WDT)
     .in('phone_digits',candidates.map(c=>c.phone.slice(1))).lt('created_at',new Date(active.from).toISOString()).limit(1000)
   if(err || !history || history.length>=1000) throw Error('wdt_history_read')
-  return [...candidates.filter(c=>!history.some(old=>old.phone_digits===c.phone.slice(1))),...replies]
+  const pilot=opts.ownerPilot ? env.WDT_FOLLOWUP_PHONES : undefined
+  return [...candidates.filter(c=>c.phone===pilot || !history.some(old=>old.phone_digits===c.phone.slice(1))),...replies]
 }
 async function directedConsents(db:Db,ids:string[]):Promise<ConsentRow[]> {
   if (typeof (db as {rpc?:unknown}).rpc!=='function') return []
