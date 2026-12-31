@@ -297,7 +297,7 @@ export function supabaseJarvisStore(db: Db = createAdminClient(), env: Env = pro
       if (!data) return null
       const lead={name:data.name ?? null, phone:data.phone ?? null, assignedTo:data.assigned_to ?? null}
       if (rollout(env) && data.assigned_to===WDT_BUYER_ID) {
-        const [proof]=await consentRows(db,[leadId],env)
+        const [proof]=await consentRows(db,[leadId],env,{ownerPilot:callNow})
         if (proof && proof.phone===data.phone) {
           // Última leitura: confirmação privada do botão, telefone, mensagem e etapa.
           if (callNow) {
